@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from time import time
@@ -107,7 +108,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="1.1.0")
+                                   activeCalls=0, version="1.2.0")
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -632,3 +633,53 @@ def test_outbound_rest_request_targets_the_voice_webhook(monkeypatch):
     monkeypatch.setattr(api, "Client", FakeTwilioClient)
     assert api.start_outbound_call(PHONE, BASE) == "CA-fixture"
     assert requests == [{"to": PHONE, "from_": OTHER, "url": BASE + "/twiml/voice", "method": "POST"}]
+
+
+def demo_lines():
+    """The scripted lines of the web console's `?demo=1` guided replay, read from its source."""
+    source = (api.ROOT / "web" / "src" / "demo.ts").read_text(encoding="utf-8")
+    block = source.split("export const DEMO_LINES = {", 1)[1].split("};", 1)[0]
+    lines = {key: value.replace("\\'", "'") for key, value in
+             re.findall(r"(\w+): '((?:[^'\\]|\\.)*)'", block)}
+    assert set(lines) == {"maren", "cable", "tape", "confront"}
+    return lines
+
+
+def test_guided_demo_script_solves_the_case_over_the_relay(client):
+    lines = demo_lines()
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, session="demo-1a2b3c4d")
+        prompt(socket, lines["maren"])
+        speech(socket)
+        assert state(client, "demo-1a2b3c4d")["state"]["unlockedClues"] == ["logbook_gap", "manifest_weight"]
+
+        dial(socket, "1")
+        speech(socket)
+        prompt(socket, lines["cable"])
+        heard, frames = speech(socket)
+        assert frames[0] == {"type": "language", "ttsLanguage": "fr-FR", "transcriptionLanguage": "fr-FR"}
+        assert "soixante-quatorze" in heard
+        prompt(socket, lines["tape"], "fr-FR")
+        heard, frames = speech(socket)
+        assert "bande quatre" in heard and not any(item["type"] == "language" for item in frames)
+
+        dial(socket, "2")
+        alibi, _ = speech(socket)
+        prefix = alibi.split(" until", 1)[0]
+        assert prefix.endswith("I was at Pier Two")
+        socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": prefix, "durationUntilInterruptMs": 4400})
+        prompt(socket, lines["confront"])
+        heard, _ = speech(socket)
+        assert heard.startswith("You cut me off.") and "one nine" in heard
+
+        dial(socket, "3")
+        speech(socket)
+        dial(socket, "7419")
+        heard, _ = speech(socket)
+        assert "Case Solved!" in heard
+    saved = state(client, "demo-1a2b3c4d")
+    assert saved["state"]["caseSolved"] is True
+    assert saved["state"]["unlockedClues"] == list(story.CLUES)
+    cut = next(turn for turn in saved["transcripts"] if turn["interrupted_tail"])
+    assert cut["text"] == prefix and cut["interrupted_tail"].startswith(" until twenty-one thirty")
+    assert [turn["language"] for turn in saved["transcripts"] if turn["role"] == "assistant"].count("fr-FR") == 2

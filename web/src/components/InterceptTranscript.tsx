@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { Language, TranscriptTurn } from '../types';
 import type { LiveTurn } from '../useStation';
 import { EXTENSIONS } from './SwitchboardPanel';
@@ -45,18 +45,32 @@ function Turn({ turn, index }: { turn: TranscriptTurn; index: number }) {
   );
 }
 
-export function InterceptTranscript({ turns, live }: { turns: TranscriptTurn[]; live: LiveTurn | null }) {
+export function InterceptTranscript({ turns, live, aside, focusCut = false }: {
+  turns: TranscriptTurn[];
+  live: LiveTurn | null;
+  /** Extra hardware shown in the panel head, such as the guided replay rail. */
+  aside?: ReactNode;
+  /** Centers the most recent rolled-back turn instead of following the newest line. */
+  focusCut?: boolean;
+}) {
   const list = useRef<HTMLDivElement>(null);
   const streaming = live && isUnsaved(live, turns) ? live : null;
 
   useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [turns, streaming?.text]);
+    const element = list.current;
+    if (!element) return;
+    const cut = focusCut ? [...element.querySelectorAll<HTMLElement>('.turn.cut')].at(-1) : undefined;
+    if (cut) {
+      const offset = cut.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
+      element.scrollTop = offset - (element.clientHeight - cut.offsetHeight) / 2;
+    } else element.scrollTop = element.scrollHeight;
+  }, [turns, streaming?.text, focusCut]);
 
   return (
     <section className="transcript" aria-label="Intercept log">
       <div className="panel-head">
         <h2>Station 9 wire intercept</h2>
+        {aside}
         <span className="mono">{turns.length} {turns.length === 1 ? 'entry' : 'entries'} · 1987-11 · UTC</span>
       </div>
       <div className="telex" ref={list}>

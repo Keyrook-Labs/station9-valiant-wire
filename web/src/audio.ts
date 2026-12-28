@@ -44,6 +44,110 @@ export function cuePath(source: string): string | null {
   return source.match(/\/audio\/[A-Za-z0-9_-]+\.wav$/)?.[0] ?? null;
 }
 
+/**
+ * Mechanical foley for the console hardware, synthesized in Web Audio (no samples, no speech).
+ * Nothing sounds until `armFoley` runs from a real user gesture, so page loads, scripted replays
+ * before a click, and tests stay silent.
+ */
+export type FoleyKind = 'jack' | 'tick' | 'solenoid';
+
+const foley = { armed: false, muted: false };
+let noise: AudioBuffer | null = null;
+
+/** Call from a trusted pointer or key event. */
+export function armFoley(): void {
+  foley.armed = true;
+}
+
+export function setFoleyMuted(muted: boolean): void {
+  foley.muted = muted;
+}
+
+export function foleyReady(): boolean {
+  return foley.armed && !foley.muted;
+}
+
+/** Resets the gate; for tests. */
+export function resetFoley(): void {
+  foley.armed = false;
+  foley.muted = false;
+}
+
+function noiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (noise && noise.sampleRate === ctx.sampleRate) return noise;
+  noise = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.25), ctx.sampleRate);
+  const data = noise.getChannelData(0);
+  for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+  return noise;
+}
+
+/** A filtered noise transient: the contact itself. */
+function burst(ctx: AudioContext, out: AudioNode, at: number, hz: number, q: number, level: number, decay: number) {
+  const source = ctx.createBufferSource();
+  source.buffer = noiseBuffer(ctx);
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.value = hz;
+  filter.Q.value = q;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(level, at);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + decay);
+  source.connect(filter).connect(gain).connect(out);
+  source.start(at, Math.random() * 0.2);
+  source.stop(at + decay + 0.01);
+}
+
+/** A decaying pitched body: brass ring, relay frame or solenoid plunger. */
+function body(ctx: AudioContext, out: AudioNode, at: number, from: number, to: number, level: number, decay: number,
+  type: OscillatorType = 'sine') {
+  const oscillator = ctx.createOscillator();
+  oscillator.type = type;
+  oscillator.frequency.setValueAtTime(from, at);
+  oscillator.frequency.exponentialRampToValueAtTime(to, at + decay);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, at);
+  gain.gain.exponentialRampToValueAtTime(level, at + 0.002);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + decay);
+  oscillator.connect(gain).connect(out);
+  oscillator.start(at);
+  oscillator.stop(at + decay + 0.01);
+}
+
+/** Plays one foley effect. Returns false when the gate is closed or Web Audio is unavailable. */
+export function playFoley(kind: FoleyKind, count = 1): boolean {
+  if (!foleyReady()) return false;
+  const ctx = audioContext();
+  if (!ctx) return false;
+  const at = ctx.currentTime + 0.01;
+  const out = ctx.createGain();
+  out.gain.value = 0.5;
+  const tone = ctx.createBiquadFilter();
+  tone.type = 'lowpass';
+  tone.frequency.value = 7000;
+  out.connect(tone).connect(ctx.destination);
+  if (kind === 'jack') {
+    // Tip scrapes the sleeve, then the plug seats against the brass bushing.
+    burst(ctx, out, at, 4200, 1.2, 0.08, 0.012);
+    burst(ctx, out, at + 0.028, 1300, 3, 0.22, 0.04);
+    body(ctx, out, at + 0.028, 210, 120, 0.12, 0.06);
+    body(ctx, out, at + 0.03, 3150, 3080, 0.018, 0.09);
+  } else if (kind === 'tick') {
+    // Type bar strikes the platen, the relay drops out behind it.
+    for (let i = 0; i < Math.min(count, 6); i += 1) {
+      const t = at + i * (0.052 + Math.random() * 0.018);
+      burst(ctx, out, t, 2600 + Math.random() * 500, 2.2, 0.05, 0.014);
+      body(ctx, out, t, 640, 420, 0.014, 0.025, 'triangle');
+    }
+  } else {
+    // The brake solenoid: a click, the plunger slamming home, a short magnetic buzz.
+    burst(ctx, out, at, 1800, 1.4, 0.2, 0.02);
+    body(ctx, out, at, 150, 48, 0.34, 0.16);
+    body(ctx, out, at, 100, 96, 0.03, 0.06, 'square');
+    burst(ctx, out, at + 0.07, 900, 5, 0.06, 0.05);
+  }
+  return true;
+}
+
 export class CuePlayer {
   private chain: Promise<void> = Promise.resolve();
   private generation = 0;

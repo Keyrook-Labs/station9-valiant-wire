@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CHARS_PER_SECOND, DTMF_FREQUENCIES, DTMF_KEYS, Speaker, cuePath, sentenceBoundary, spokenPrefix } from './audio';
+import {
+  CHARS_PER_SECOND, DTMF_FREQUENCIES, DTMF_KEYS, Speaker, armFoley, cuePath, foleyReady, playFoley, resetFoley,
+  sentenceBoundary, setFoleyMuted, spokenPrefix,
+} from './audio';
+import { DEMO_LINES, DEMO_STEPS, VIKTOR_CUT_MS, isDemo } from './demo';
 import { isUnsaved, utcStamp } from './components/InterceptTranscript';
-import { CHART_PLOTS, plotted } from './components/NauticalChart';
+import {
+  CALLOUTS, CHART_HEIGHT, CHART_PLOTS, CHART_WIDTH, FIXED_LABELS, labelBox, overlaps, plotted,
+} from './components/NauticalChart';
 import { FIELD_NOTES, cordPath, patchDigits } from './components/SwitchboardPanel';
 import { JOLT_MS, VU_MAX_DB, VU_MIN_DB, needleAngle, reelSpeed, vuLevel } from './components/TapeDeck';
 import {
@@ -9,8 +15,8 @@ import {
 } from './relayClient';
 import type { ConsoleMessage, ProtocolEvent, Snapshot, TranscriptTurn } from './types';
 import {
-  CUT_HOLD_MS, IDLE_DECK, RING_MS, SPEECH_TAIL_MS, STREAM_STALL_MS, nextRemoteDeck, remoteDeadline, remoteMode,
-  type RemoteDeck,
+  CUT_HOLD_MS, IDLE_DECK, RING_MS, SPEECH_TAIL_MS, STREAM_STALL_MS, demoSessionId, foleyFor, nextRemoteDeck,
+  remoteDeadline, remoteMode, type RemoteDeck,
 } from './useStation';
 
 const sources = import.meta.glob(['./**/*.{ts,tsx}', '!./**/*.test.ts'], {
@@ -94,6 +100,37 @@ describe('interrupt slicing', () => {
     speaker.setMuted(true);
     expect(cancel).toHaveBeenCalled();
     speaker.stop();
+  });
+});
+
+describe('hardware foley', () => {
+  afterEach(() => resetFoley());
+
+  it('stays silent until a user gesture arms it, and honours the mute flag', () => {
+    resetFoley();
+    expect(foleyReady()).toBe(false);
+    expect(playFoley('jack')).toBe(false);
+    armFoley();
+    expect(foleyReady()).toBe(true);
+    // No Web Audio in the test runtime, so even an armed gate makes no sound.
+    expect(playFoley('solenoid')).toBe(false);
+    setFoleyMuted(true);
+    expect(foleyReady()).toBe(false);
+  });
+
+  it('seats the jack on a patch and ticks the teleprinter on each new turn, never on first load', () => {
+    expect(foleyFor(null, { extension: '0', turns: 4 })).toEqual([]);
+    expect(foleyFor({ extension: '0', turns: 4 }, null)).toEqual([]);
+    expect(foleyFor({ extension: '0', turns: 4 }, { extension: '0', turns: 4 })).toEqual([]);
+    expect(foleyFor({ extension: '0', turns: 4 }, { extension: '2', turns: 5 })).toEqual(['jack', 'tick']);
+    expect(foleyFor({ extension: '2', turns: 5 }, { extension: '2', turns: 0 })).toEqual([]);
+  });
+
+  it('never routes foley through speech synthesis', () => {
+    const audio = sources['./audio.ts'];
+    const foley = audio.slice(audio.indexOf('export type FoleyKind'), audio.indexOf('/** Extends an offset'));
+    expect(foley.length).toBeGreaterThan(500);
+    expect(foley).not.toMatch(/speechSynthesis|SpeechSynthesisUtterance/);
   });
 });
 
@@ -258,9 +295,56 @@ describe('records desk', () => {
     expect(plotted([])).toEqual([]);
   });
 
+  it('numbers one callout per clue, 01 to 07, in story order', () => {
+    expect(Object.keys(CALLOUTS)).toEqual(Object.keys(CHART_PLOTS));
+    expect(Object.values(CALLOUTS).map((callout) => callout.n)).toEqual(['01', '02', '03', '04', '05', '06', '07']);
+  });
+
+  it('keeps every callout label on the sheet and clear of every other label', () => {
+    const boxes = [
+      ...Object.entries(CALLOUTS).map(([id, callout]) => [id, labelBox(callout)] as const),
+      ...Object.entries(FIXED_LABELS),
+    ];
+    for (const [id, box] of boxes) {
+      expect(box.x0, id).toBeGreaterThanOrEqual(2);
+      expect(box.y0, id).toBeGreaterThanOrEqual(2);
+      expect(box.x1, id).toBeLessThanOrEqual(CHART_WIDTH - 2);
+      expect(box.y1, id).toBeLessThanOrEqual(CHART_HEIGHT - 2);
+    }
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        expect(overlaps(boxes[i][1], boxes[j][1]), `${boxes[i][0]} vs ${boxes[j][0]}`).toBe(false);
+      }
+    }
+  });
+
   it('stamps teleprinter entries in UTC', () => {
     expect(utcStamp(0)).toBe('00:00:00Z');
     expect(utcStamp(76_440)).toBe('21:14:00Z');
+  });
+});
+
+describe('guided replay', () => {
+  it('only runs for ?demo=1', () => {
+    expect(isDemo('?demo=1')).toBe(true);
+    expect(isDemo('?x=2&demo=1')).toBe(true);
+    for (const search of ['', '?demo=0', '?demo=true', '?demos=1']) expect(isDemo(search)).toBe(false);
+  });
+
+  it('uses a fresh, valid, unstored session so it never touches the visitor case', () => {
+    const id = demoSessionId();
+    expect(id).toMatch(/^demo-[a-f0-9]{8}$/);
+    expect(isValidSessionId(id)).toBe(true);
+    expect(demoSessionId()).not.toBe(id);
+  });
+
+  it('walks all four extensions and dials the vault code', () => {
+    expect(DEMO_STEPS).toHaveLength(4);
+    expect(DEMO_LINES.pin.join('')).toBe('7419');
+    expect(DEMO_LINES.cable).toMatch(/^Bonjour/);
+    // Viktor's alibi at 15 characters a second: the cut lands on "Pier Two", before "until twenty-one thirty".
+    const alibi = 'Harbor Engineering, Lind speaking. Make it quick. I was at Pier Two until twenty-one thirty,';
+    expect(spokenPrefix(alibi, (VIKTOR_CUT_MS / 1000) * CHARS_PER_SECOND)).toMatch(/I was at Pier Two$/);
   });
 });
 

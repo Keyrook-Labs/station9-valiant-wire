@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
+import { DemoStrip } from './components/DemoStrip';
 import { EvidenceBoard } from './components/EvidenceBoard';
 import { InterceptTranscript } from './components/InterceptTranscript';
 import { NauticalChart } from './components/NauticalChart';
 import { OutboundModal, ProtocolDrawer } from './components/ProtocolDrawer';
 import { SwitchboardPanel } from './components/SwitchboardPanel';
+import { isDemo, useDemo } from './demo';
 import { useStation, type Station } from './useStation';
+
+const DEMO = isDemo(location.search);
 
 function Header({ station, onInspect, onOutbound, inspecting }: {
   station: Station; onInspect: () => void; onOutbound: () => void; inspecting: boolean;
@@ -41,6 +45,10 @@ function Header({ station, onInspect, onOutbound, inspecting }: {
         >
           {station.voicePreview ? 'OS Voice: On' : 'OS Voice: Off'}
         </button>
+        <a className="nav-link" href={DEMO ? './' : '?demo=1'}
+          title={DEMO ? 'Leave the guided replay and return to your own case' : 'Watch a full guided playthrough on a fresh case'}>
+          {DEMO ? 'Exit Replay' : 'Guided Replay'}
+        </a>
         <button type="button" onClick={onInspect} aria-expanded={inspecting}>Protocol Inspector</button>
         {health?.outboundEnabled && <button type="button" onClick={onOutbound}>Outbound Call</button>}
         <button
@@ -61,7 +69,8 @@ function Header({ station, onInspect, onOutbound, inspecting }: {
 }
 
 export default function App() {
-  const station = useStation();
+  const station = useStation({ demo: DEMO });
+  const demo = useDemo(station, DEMO);
   const [panel, setPanel] = useState<'none' | 'protocol' | 'outbound'>('none');
   const { dial } = station;
 
@@ -94,9 +103,17 @@ export default function App() {
       <main>
         <SwitchboardPanel station={station} />
         <div className="records">
-          <InterceptTranscript turns={station.snapshot?.transcripts ?? []} live={station.live} />
+          <InterceptTranscript
+            turns={station.snapshot?.transcripts ?? []}
+            live={station.live}
+            aside={DEMO ? <DemoStrip step={demo.step} status={demo.status} /> : null}
+            focusCut={demo.status === 'solved'}
+          />
           <div className="desk">
-            <NauticalChart clues={station.snapshot?.clues ?? []} />
+            <NauticalChart
+              clues={station.snapshot?.clues ?? []}
+              active={station.phase !== 'idle' || station.snapshot?.active === true}
+            />
             <EvidenceBoard snapshot={station.snapshot} />
           </div>
         </div>

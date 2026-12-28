@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CHARS_PER_SECOND, CuePlayer, Speaker, playDtmf, spokenPrefix } from './audio';
+import {
+  CHARS_PER_SECOND, CuePlayer, Speaker, armFoley, playDtmf, playFoley, spokenPrefix, type FoleyKind,
+} from './audio';
 import {
   ConsoleLiveClient, RelayClient, TokenAssembler, api, connectSoftphone, getSessionId, type Softphone,
 } from './relayClient';
@@ -99,14 +101,35 @@ export function remoteDeadline(deck: RemoteDeck, now: number): number | null {
   return pending.length ? Math.min(...pending) - now : null;
 }
 
+/** What the console last showed, for deciding which hardware foley a new snapshot deserves. */
+export interface FoleyMark {
+  extension: Extension;
+  turns: number;
+}
+
+/** A patch seats the brass jack; each newly printed intercept turn ticks the teleprinter. */
+export function foleyFor(previous: FoleyMark | null, next: FoleyMark | null): FoleyKind[] {
+  if (!previous || !next) return [];
+  const kinds: FoleyKind[] = [];
+  if (next.extension !== previous.extension) kinds.push('jack');
+  if (next.turns > previous.turns) kinds.push('tick');
+  return kinds;
+}
+
+/** A demo session is never stored, so a guided replay cannot overwrite the visitor's own case. */
+export function demoSessionId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  return `demo-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
 function mergeEvents(current: ProtocolEvent[], incoming: ProtocolEvent[]): ProtocolEvent[] {
   const byId = new Map(current.map((event) => [event.id, event]));
   for (const event of incoming) byId.set(event.id, event);
   return [...byId.values()].sort((a, b) => a.id - b.id).slice(-300);
 }
 
-export function useStation() {
-  const [sessionId] = useState(() => getSessionId(localStorage));
+export function useStation({ demo = false }: { demo?: boolean } = {}) {
+  const [sessionId] = useState(() => (demo ? demoSessionId() : getSessionId(localStorage)));
   const [health, setHealth] = useState<Health | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [events, setEvents] = useState<ProtocolEvent[]>([]);
@@ -219,6 +242,28 @@ export function useStation() {
       clearTimeout(remoteTimer.current);
     };
   }, [sessionId, subscribe, endCall]);
+
+  // Foley stays silent until a real click or key press, so loads and scripted replays never start sound.
+  useEffect(() => {
+    const arm = (event: Event) => {
+      if (event.isTrusted) armFoley();
+    };
+    window.addEventListener('pointerdown', arm, { once: true, capture: true });
+    window.addEventListener('keydown', arm, { once: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', arm, { capture: true });
+      window.removeEventListener('keydown', arm, { capture: true });
+    };
+  }, []);
+
+  const foleyMark = useRef<FoleyMark | null>(null);
+  useEffect(() => {
+    const next = snapshot ? { extension: snapshot.state.activeExtension, turns: snapshot.transcripts.length } : null;
+    const kinds = foleyFor(foleyMark.current, next);
+    foleyMark.current = next;
+    if (kinds.includes('jack')) playFoley('jack');
+    if (kinds.includes('tick')) playFoley('tick', 3);
+  }, [snapshot]);
 
   useEffect(() => {
     if (!interrupted) return;
@@ -334,6 +379,7 @@ export function useStation() {
     } else {
       return;
     }
+    playFoley('solenoid');
     cues.current.stop();
     assembler.current.abort();
     lastReply.current = '';
@@ -465,6 +511,10 @@ export function useStation() {
     canInterrupt: transport === 'simulator' && phase !== 'idle' && (speaking || canCutLast),
     micSupported: recognitionClass() !== null,
     scope, take,
+    /** Milliseconds of the current reply already voiced (or timed, with OS voice off). */
+    heardMs: () => speaker.current!.elapsedMs,
+    /** Stops local playback without sending an interrupt, so nothing is rolled back. */
+    hush: silence,
     pickUp, endCall, say, sayOn, dial, interrupt, startListening, stopListening, reset, callOut,
     followLiveCalls, dismissNotice: () => setNotice(''),
   };

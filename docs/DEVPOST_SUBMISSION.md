@@ -7,7 +7,7 @@ Replace every `<...>` before submitting.
 ## Before you submit
 
 - [ ] Deployed, and the live PSTN test in [DEPLOY_TWILIO.md](DEPLOY_TWILIO.md) passed end to end
-- [ ] Repository pushed to a **public** GitHub, GitLab or Bitbucket URL, with the MIT `LICENSE` detected
+- [ ] Repository public at https://github.com/Keyrook-Labs/station9-valiant-wire, with the MIT `LICENSE` detected
 - [ ] Video made per [DEMO_SCRIPT.md](DEMO_SCRIPT.md), public on YouTube, under 3 minutes
 - [ ] Number funded and answering, and kept that way until judging ends
 - [ ] Testing instructions below match what you actually deployed (LLM provider, Voice SDK on or off)
@@ -67,7 +67,10 @@ Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for c
 - Interrupting is a game mechanic with visible consequences.
 - The full case can be played with no LLM key, including in a browser simulator that speaks the same relay frame protocol.
 - The console's tape deck follows a real phone call from the relay frames: reels run while Twilio speaks, and a barge-in jolts them backwards and pegs the VU meter.
-- 74 automated tests (45 backend, 29 frontend) cover signatures, rollback, language frames, DTMF, persistence, outbound limits and the live-call deck.
+- The sea chart plots the case as you solve it: MV Valiant's dead-reckoning track, the 21:14 radar gap in vermilion, and a numbered pin for each of the seven clues.
+- The switchboard has mechanical sound: jack clicks, teleprinter ticks and a solenoid on CUT IN, all synthesized in Web Audio and silent until the first click.
+- `?demo=1` plays the whole case in about 30 seconds on a throwaway session, for judges without a phone.
+- 84 automated tests (46 backend, 38 frontend) cover signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions and the guided replay script.
 
 ## What we learned
 
@@ -87,9 +90,11 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 
 **Track:** Track 2, The Voice-First NPC
 
-**Code repository:** `<public repo URL>` (MIT)
+**Code repository:** https://github.com/Keyrook-Labs/station9-valiant-wire (MIT)
 
 **Demo video:** `<YouTube URL>`
+
+**Screenshots:** upload `docs/screenshot-solved.png` first (the solved case) and `docs/screenshot-standby.png` second. Both are 1280×800.
 
 **Architecture (optional):** upload `docs/architecture.svg` (export to PNG if the form rejects SVG) and link `docs/ARCHITECTURE.md`.
 
@@ -116,7 +121,9 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 >
 > **2. Browser, through Twilio (Voice JS SDK).** `<Delete this block if not configured.>` Open `https://<host>/`, press **Via Twilio**, allow the microphone, and use the on-screen keypad. The console does not follow this call without an operator key, and each browser call starts a new case.
 >
-> **3. Browser simulator (no phone).** Open `https://<host>/`, press **Pick Up**, then type, use **Hold to Talk** (where the browser supports speech recognition), or click the **Field notes** lines. **CUT IN** interrupts a character. **Protocol Inspector** shows every frame. This path does not use Twilio.
+> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session in about 30 seconds: French switch, a CUT IN rollback on Viktor, and the vault code. Click anywhere to hear the switchboard sounds.
+>
+> **4. Browser simulator (no phone).** Open `https://<host>/`, press **Pick Up**, then type, use **Hold to Talk** (where the browser supports speech recognition), or click the **Field notes** lines. **CUT IN** interrupts a character. **Protocol Inspector** shows every frame. This path does not use Twilio.
 
 **Security and anti-fraud notes** (paste):
 

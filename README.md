@@ -6,9 +6,17 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-74%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.1.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-84%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.2.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
+
+**Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
+
+| Standby: the switchboard before the first call | Solved: the `?demo=1` guided replay at 7/7 clues |
+| --- | --- |
+| ![Station 9 console on standby: patch bay, reel-to-reel deck, blank teleprinter paper and an empty Admiralty chart](docs/screenshot-standby.png) | ![Station 9 console after the guided replay: French intercepts, Viktor's alibi struck through and stamped ROLLED BACK, all seven clues pinned on the chart, Nixie tubes reading 7419 OPEN](docs/screenshot-solved.png) |
+
+Both captures are 1280×800 from the mock-provider simulator (`LLM_PROVIDER=mock`), with no keys configured.
 
 ---
 
@@ -29,6 +37,12 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
    - **PSTN Phone Call / Twilio Voice JS SDK:** Dial the live Twilio number or press **Via Twilio** for a WebRTC call (`@twilio/voice-sdk`). While the console follows a live call, the tape deck tracks it from the relay frames on `/ws/console`: the deck rings on the `ring.wav` cue, the reels run while Twilio voices the streamed `text` tokens (timed from the reply length at 15 characters a second, plus 1.2 s), and every `rollback` jolts the reels backwards for 0.35 s with the VU needle pegged in the red.
    - **Built-in ConversationRelay Browser Simulator:** Speaks the exact same `/ws/relay` JSON frame protocol (`setup`, `prompt`, `dtmf`, `interrupt`, `text`, `play`, `language`) with real ITU-T Web Audio DTMF tones, procedural `.wav` cues, a reel-to-reel tape deck with VU meter, and a real-time Protocol Inspector drawer — works immediately even with zero paid API keys (`LLM_PROVIDER=mock`).
 
+### What the console adds in v1.2
+
+- **Hardware foley, Web Audio only.** A brass jack click when the cord seats in a new extension, a teleprinter tick as each intercept line prints, and a solenoid thump when you hit **CUT IN**. All three are synthesized (no samples). Nothing sounds until your first click or key press, and the browser's OS speech stays off unless you press **OS Voice**.
+- **A chart that plots the case.** The Admiralty sheet carries MV Valiant's dead-reckoning track out of Bergen. Each clue drops a numbered pin (`01` to `07`) with a short callout: the 21:14 to 21:20 radar gap in vermilion, the Bergen crate, Pier 2, the coastguard bearing to Beacon 74, the Tape 4 wipe, the reel digits, and finally the diversion course. A green radar sweep turns around Station 9 while a call is on (static under `prefers-reduced-motion`).
+- **Guided replay for judges.** Open [`/?demo=1`](#guided-replay) and the console plays the whole case on a fresh, unsaved session over the real `/ws/relay` simulator.
+
 ---
 
 ## Architecture
@@ -42,6 +56,7 @@ Full protocol walkthrough, Twilio security hardening (`X-Twilio-Signature` HMAC-
 ## Quick Start (Zero Keys Required)
 
 ```bash
+git clone https://github.com/Keyrook-Labs/station9-valiant-wire.git && cd station9-valiant-wire
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
@@ -50,6 +65,17 @@ cd web && npm install && npm run build && cd ..
 LLM_PROVIDER=mock .venv/bin/uvicorn server.app:app --host 127.0.0.1 --port 8091
 # Open http://127.0.0.1:8091
 ```
+
+### Guided Replay
+
+Press **Guided Replay** in the header, or open `http://127.0.0.1:8091/?demo=1`. The console sends the same relay frames your clicks would, in about 30 seconds:
+
+1. Picks up. Maren Solberg gives the radar blackout and the Bergen manifest (`logbook_gap`, `manifest_weight`).
+2. Patches EXT 1 and speaks French to Dr. Moreau. The server switches the line from `en-US` to `fr-FR` and he answers in French (`french_cable`, `tape4_erasure`).
+3. Patches EXT 2 and hits **CUT IN** while Viktor Lind is mid-alibi. The rollback to `utteranceUntilInterrupt` is struck through on the wire paper, then he is confronted (`viktor_alibi`, `vault_suffix`).
+4. Patches EXT 3 and dials `7-4-1-9`. The Nixie tubes read `7 4 1 9 · OPEN` and the ledger closes the case at 7/7.
+
+The replay uses its own `demo-…` session id, kept out of `localStorage`, so it never touches the case in progress on that browser. Without `?demo=1` the console behaves exactly as before. Click anywhere during the replay to enable the hardware sounds; browsers block audio until a user gesture.
 
 ### Connecting Live Twilio PSTN & Voice JS SDK
 
@@ -77,10 +103,10 @@ Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook,
 ## Running Tests
 
 ```bash
-# Backend: 45 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud)
+# Backend: 46 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script)
 .venv/bin/pytest -v
 
-# Frontend: TypeScript strict check + 29 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, nautical chart)
+# Frontend: TypeScript strict check + 38 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, foley gating, chart callout collisions, guided replay)
 cd web && npm run typecheck && npm test
 ```
 
