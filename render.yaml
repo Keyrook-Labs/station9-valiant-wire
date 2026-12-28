@@ -1,0 +1,52 @@
+# Render Blueprint: one Docker web service, one instance. See docs/DEPLOY_TWILIO.md.
+# Use a paid plan. Free services sleep when idle (a judge's call would hit a cold
+# start) and cannot attach a disk.
+# `sync: false` values are entered in the Render Dashboard and never committed.
+services:
+  - type: web
+    name: switchboard9
+    runtime: docker
+    plan: starter
+    numInstances: 1
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    disk:
+      name: switchboard9-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SWITCHBOARD_DB_PATH
+        value: /data/switchboard9.sqlite
+      - key: ENFORCE_TWILIO_SIGNATURE
+        value: "true"
+      - key: OUTBOUND_CALL_ENABLED
+        value: "false"
+      - key: LLM_PROVIDER
+        value: auto
+      - key: SWITCHBOARD_CALLER_SALT
+        generateValue: true
+      - key: CONSOLE_API_KEY
+        generateValue: true
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
+        sync: false
+      - key: TWILIO_API_KEY_SID
+        sync: false
+      - key: TWILIO_API_KEY_SECRET
+        sync: false
+      - key: TWILIO_TWIML_APP_SID
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

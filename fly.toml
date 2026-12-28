@@ -1,0 +1,47 @@
+# Fly.io: one Machine, one volume, one uvicorn worker. See docs/DEPLOY_TWILIO.md.
+# `app` must be globally unique. Change it here and in PUBLIC_BASE_URL.
+# Deploy with `fly deploy --ha=false`; without it Fly may create a second Machine,
+# which would split the in-process console fan-out and the SQLite data.
+
+app = "switchboard9"
+primary_region = "iad"
+kill_timeout = 30
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  SWITCHBOARD_DB_PATH = "/data/switchboard9.sqlite"
+  ENFORCE_TWILIO_SIGNATURE = "true"
+  OUTBOUND_CALL_ENABLED = "false"
+  LLM_PROVIDER = "auto"
+  # PUBLIC_BASE_URL and all keys are set with `fly secrets set`.
+
+[[mounts]]
+  source = "switchboard9_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Judges may call at any hour: never stop the Machine while judging is open.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 100
+    hard_limit = 200
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

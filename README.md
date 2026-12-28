@@ -64,6 +64,14 @@ LLM_PROVIDER=mock .venv/bin/uvicorn server.app:app --host 127.0.0.1 --port 8091
 
 ---
 
+## Deploy for Live Twilio Calls
+
+The repository ships a `Dockerfile`, `fly.toml` (Fly.io) and `render.yaml` (Render Blueprint) for a single HTTPS/WSS instance with a persistent disk. ConversationRelay needs an upgraded (non-trial) Twilio account.
+
+Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook, TwiML App, signature checks, spend alerts and live call test. After first-time setup, a Fly.io release is `fly deploy --ha=false`.
+
+---
+
 ## Running Tests
 
 ```bash
