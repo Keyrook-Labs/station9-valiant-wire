@@ -130,7 +130,9 @@ function mergeEvents(current: ProtocolEvent[], incoming: ProtocolEvent[]): Proto
 }
 
 export function useStation({ demo = false }: { demo?: boolean } = {}) {
-  const [sessionId] = useState(() => (demo ? demoSessionId() : getSessionId(localStorage)));
+  const [sessionId, setSessionId] = useState(() => (demo ? demoSessionId() : getSessionId(localStorage)));
+  /** Replies the relay has finished sending on this browser's calls, so a script can wait for each one. */
+  const [linesHeard, setLinesHeard] = useState(0);
   const [health, setHealth] = useState<Health | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [events, setEvents] = useState<ProtocolEvent[]>([]);
@@ -286,6 +288,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
       if (done) {
         lastReply.current = text;
         setCanCutLast(true);
+        setLinesHeard((count) => count + 1);
         if (pending.current?.armed) {
           const { prompt } = pending.current;
           pending.current = null;
@@ -365,21 +368,8 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     pickUpSimulator();
   };
 
-  /** Sends a ConversationRelay interrupt for the reply being heard, or cuts the last one at its midpoint. */
-  const interrupt = () => {
-    const voice = speaker.current!;
-    let prefix: string;
-    let duration: number;
-    if (voice.active) {
-      duration = voice.elapsedMs;
-      prefix = voice.interrupt();
-    } else if (canCutLast && lastReply.current) {
-      prefix = spokenPrefix(lastReply.current, lastReply.current.length / 2);
-      duration = Math.round((prefix.length / 15) * 1000);
-      voice.stop();
-    } else {
-      return;
-    }
+  /** Sends the interrupt frame for what was heard and jolts the deck. */
+  const sendCut = (prefix: string, duration: number) => {
     playFoley('solenoid');
     cues.current.stop();
     assembler.current.abort();
@@ -389,6 +379,27 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     setInterrupted(true);
     setTake((count) => count + 1);
     relay.current?.send({ type: 'interrupt', utteranceUntilInterrupt: prefix, durationUntilInterruptMs: duration });
+  };
+
+  /** Sends a ConversationRelay interrupt for the reply being heard, or cuts the last one at its midpoint. */
+  const interrupt = () => {
+    const voice = speaker.current!;
+    if (voice.active) {
+      const duration = voice.elapsedMs;
+      sendCut(voice.interrupt(), duration);
+    } else if (canCutLast && lastReply.current) {
+      const prefix = spokenPrefix(lastReply.current, lastReply.current.length / 2);
+      voice.stop();
+      sendCut(prefix, Math.round((prefix.length / 15) * 1000));
+    }
+  };
+
+  /** Cuts a finished reply where the voice would be at `ms`, for a beat jump that does not wait for it. */
+  const cutAt = (ms: number) => {
+    if (!lastReply.current) return;
+    const prefix = spokenPrefix(lastReply.current, (ms / 1000) * CHARS_PER_SECOND);
+    speaker.current!.stop();
+    sendCut(prefix, ms);
   };
 
   const bargeIn = () => {
@@ -469,6 +480,21 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     }
   };
 
+  /** Drops this browser's call and feeds and opens a separate case. The stored case is left as it is. */
+  const newCase = useCallback((id: string) => {
+    endCall();
+    consoleClient.current?.close();
+    operatorClient.current?.close();
+    operatorClient.current = null;
+    followed.current = null;
+    setOperator('off');
+    setNotice('');
+    setSnapshot(null);
+    setEvents([]);
+    applyLanguage('en-US');
+    setSessionId(id);
+  }, [endCall, applyLanguage]);
+
   const callOut = async (to: string, key: string) => {
     const result = await api.outbound(to, key);
     followed.current = result.sessionId;
@@ -516,7 +542,8 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     heardMs: () => speaker.current!.elapsedMs,
     /** Stops local playback without sending an interrupt, so nothing is rolled back. */
     hush: silence,
-    pickUp, endCall, say, sayOn, dial, interrupt, startListening, stopListening, reset, callOut,
+    linesHeard,
+    pickUp, endCall, say, sayOn, dial, interrupt, cutAt, startListening, stopListening, reset, newCase, callOut,
     followLiveCalls, dismissNotice: () => setNotice(''),
   };
 }

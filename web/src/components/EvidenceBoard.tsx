@@ -21,12 +21,14 @@ function ConflictStrip({ conflict }: { conflict: TimelineConflict }) {
   );
 }
 
-export function EvidenceBoard({ snapshot, selected = null, onPick, conflictOpen = false, onToggleConflict }: {
+export function EvidenceBoard({ snapshot, selected = null, onPick, conflictOpen = false, onToggleConflict, onDossier }: {
   snapshot: Snapshot | null;
   selected?: string | null;
   onPick: (id: string) => void;
   conflictOpen?: boolean;
   onToggleConflict: () => void;
+  /** Opens the incident dossier. */
+  onDossier?: () => void;
 }) {
   const state = snapshot?.state;
   const clues = snapshot?.clues ?? [];
@@ -48,7 +50,14 @@ export function EvidenceBoard({ snapshot, selected = null, onPick, conflictOpen 
   return (
     <section className="ledger" aria-label="Case ledger">
       <div className="panel-head">
-        <h2>Archival case ledger · MV Valiant</h2>
+        <h2>Archival case ledger<span className="ledger-vessel"> · MV Valiant</span></h2>
+        {onDossier && (
+          <button type="button" className={`dossier-tab${solved ? ' declassified' : ''}`} onClick={onDossier}
+            aria-label="Case Dossier"
+            title={solved ? 'Open the declassified 1987 incident report' : 'Open the incident report in progress'}>
+            <span className="dossier-word">Case </span>Dossier
+          </button>
+        )}
         <span className="tally" aria-label={`${unlocked} of ${total} clues recovered`}>
           {Array.from({ length: total }, (_, index) => <i key={index} className={index < unlocked ? 'on' : ''} />)}
           <span className="mono">{unlocked}/{total}</span>

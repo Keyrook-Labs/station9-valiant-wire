@@ -33,7 +33,7 @@ from .twilio_security import (
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 LOCAL_ORIGIN = r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?"
 MAX_FORM = 32_768
 

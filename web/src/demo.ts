@@ -1,18 +1,46 @@
-import { useEffect, useRef, useState } from 'react';
-import type { DtmfKey, Snapshot } from './types';
-import type { Station } from './useStation';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CaseState, DtmfKey, Snapshot } from './types';
+import { demoSessionId, type Station } from './useStation';
 
 /** `?demo=1` runs the guided replay. Any other query leaves the console exactly as it ships. */
 export function isDemo(search: string): boolean {
   return new URLSearchParams(search).get('demo') === '1';
 }
 
-export const DEMO_STEPS = [
-  { label: 'Maren', detail: 'Ext 0: radar blackout and Bergen manifest' },
-  { label: 'Moreau FR', detail: 'Ext 1: speak French, en-US to fr-FR' },
-  { label: 'Viktor CUT IN', detail: 'Ext 2: cut in mid-sentence, rollback, confront' },
-  { label: 'Vault 7419', detail: 'Ext 3: dial 7-4-1-9 on the keypad' },
-] as const;
+export type BeatId = 'standby' | 'harbour' | 'lighthouse' | 'contradiction' | 'safe';
+
+export interface Beat {
+  id: BeatId;
+  label: string;
+  detail: string;
+  /** Clues this beat adds to the case. */
+  unlocks: readonly string[];
+  /** Clue cross-highlighted on the ledger, chart and wire when a jump lands here. */
+  focus: string | null;
+  /** Open the timeline conflict strip on landing. */
+  compare: boolean;
+}
+
+/** The milestones of the mystery, in the order the guided replay reaches them. */
+export const BEATS: readonly Beat[] = [
+  { id: 'standby', label: 'Standby', detail: 'A fresh case with the handset down',
+    unlocks: [], focus: null, compare: false },
+  { id: 'harbour', label: 'Harbour Check', detail: 'Ext 0: Maren on the radar blackout and the Bergen manifest',
+    unlocks: ['logbook_gap', 'manifest_weight'], focus: 'manifest_weight', compare: false },
+  { id: 'lighthouse', label: 'Lighthouse Signal', detail: 'Ext 1: the French cable to Beacon 74, then the Tape 4 wipe',
+    unlocks: ['french_cable', 'tape4_erasure'], focus: 'french_cable', compare: false },
+  { id: 'contradiction', label: 'Contradiction Caught', detail: 'Ext 2: cut Viktor off mid-alibi, then confront him',
+    unlocks: ['viktor_alibi', 'vault_suffix'], focus: 'viktor_alibi', compare: true },
+  { id: 'safe', label: 'Safe 7-4-1-9 Open', detail: 'Ext 3: dial 7-4-1-9 on the keypad',
+    unlocks: ['blackbox_tape4'], focus: 'blackbox_tape4', compare: false },
+];
+
+/** Beats the case on screen has passed, however it got there. Standby counts once anything is on file. */
+export function beatsReached(state: Pick<CaseState, 'unlockedClues'> | undefined): BeatId[] {
+  const unlocked = new Set(state?.unlockedClues);
+  if (!unlocked.size) return [];
+  return BEATS.filter((beat) => beat.unlocks.every((id) => unlocked.has(id))).map((beat) => beat.id);
+}
 
 /** Every line matches a branch of the server's story engine, so the mock provider plays it out exactly. */
 export const DEMO_LINES = {
@@ -25,8 +53,17 @@ export const DEMO_LINES = {
 
 /** How far into Viktor's alibi the replay cuts in: just after "I was at Pier Two". */
 export const VIKTOR_CUT_MS = 4400;
+/** Breathing room between actions while a jump winds on to its beat. */
+export const JUMP_GAP_MS = 120;
 
-export type DemoStatus = 'waiting' | 'running' | 'solved' | 'stalled';
+/** `seeking` while a jump winds on, `arrived` once it lands. `solved` ends the full replay. */
+export type DemoStatus = 'idle' | 'waiting' | 'running' | 'seeking' | 'arrived' | 'solved' | 'stalled';
+
+interface Run {
+  target: BeatId;
+  jump: boolean;
+  take: number;
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -38,86 +75,131 @@ function unlocked(snapshot: Snapshot | null, ...ids: string[]): boolean {
   return ids.every((id) => snapshot?.state.unlockedClues.includes(id));
 }
 
-/** Drives a full playthrough over the real /ws/relay simulator, the same frames a click would send. */
-export function useDemo(station: Station, enabled: boolean): { step: number; status: DemoStatus } {
+/**
+ * Drives the case over the real /ws/relay simulator, sending the same frames a click would send.
+ * `autoplay` runs the full guided replay; `jump` winds a fresh case on to one beat and holds there.
+ */
+export function useDemo(station: Station, autoplay: boolean, onArrive?: (beat: Beat) => void) {
   const ref = useRef(station);
   ref.current = station;
-  const [step, setStep] = useState(-1);
-  const [status, setStatus] = useState<DemoStatus>('waiting');
+  const arrive = useRef(onArrive);
+  arrive.current = onArrive;
+  const [run, setRun] = useState<Run | null>(autoplay ? { target: 'safe', jump: false, take: 0 } : null);
+  const [beat, setBeat] = useState<BeatId | null>(null);
+  const [status, setStatus] = useState<DemoStatus>(autoplay ? 'waiting' : 'idle');
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!run) return;
     let cancelled = false;
     const now = () => ref.current;
+    const alive = () => {
+      if (cancelled) throw new Error('cancelled');
+    };
     const until = async (ready: () => boolean, ms = 20_000) => {
       const deadline = Date.now() + ms;
-      while (!ready()) {
-        if (cancelled) throw new Error('cancelled');
+      for (alive(); !ready(); alive()) {
         if (Date.now() > deadline) throw new Error('stalled');
         await sleep(80);
       }
     };
     const pause = async (ms: number) => {
       await sleep(ms);
-      if (cancelled) throw new Error('cancelled');
+      alive();
     };
-    /** Waits for the next saved reply, lets it play for a beat, then quiets the deck without a rollback. */
-    const reply = async (after: number, ready: () => boolean = () => true, dwell = 2400) => {
-      await until(() => replies(now().snapshot) > after && ready());
-      await pause(dwell);
+    const dwell = (ms: number) => (run.jump ? JUMP_GAP_MS : ms);
+    /** How many replies the relay has finished and the case file holds, before an action. */
+    const mark = () => ({ heard: now().linesHeard, filed: replies(now().snapshot) });
+    const answered = (since: ReturnType<typeof mark>, count: number) =>
+      now().linesHeard >= since.heard + count && replies(now().snapshot) >= since.filed + count;
+    /** Waits for replies to finish, lets them play for a beat, then quiets the deck without a rollback. */
+    const settle = async (since: ReturnType<typeof mark>, count: number, ready: () => boolean, ms: number) => {
+      await until(() => answered(since, count) && ready());
+      await pause(dwell(ms));
       now().hush();
     };
 
+    const plays: Record<Exclude<BeatId, 'standby'>, () => Promise<void>> = {
+      harbour: async () => {
+        let since = mark();
+        now().pickUp('simulator');
+        await settle(since, 1, () => true, 1600);
+        since = mark();
+        now().say(DEMO_LINES.maren);
+        await settle(since, 1, () => unlocked(now().snapshot, 'logbook_gap', 'manifest_weight'), 2400);
+      },
+      lighthouse: async () => {
+        let since = mark();
+        now().sayOn('1', DEMO_LINES.cable);
+        await settle(since, 2, () => unlocked(now().snapshot, 'french_cable') && now().language === 'fr-FR', 2800);
+        since = mark();
+        now().say(DEMO_LINES.tape);
+        await settle(since, 1, () => unlocked(now().snapshot, 'tape4_erasure'), 2800);
+      },
+      contradiction: async () => {
+        let since = mark();
+        now().dial('2');
+        if (run.jump) {
+          // The whole alibi has arrived, so cut at the same word without waiting for the voice.
+          await until(() => answered(since, 1));
+          now().cutAt(VIKTOR_CUT_MS);
+        } else {
+          await until(() => replies(now().snapshot) > since.filed && now().speaking);
+          await until(() => now().heardMs() >= VIKTOR_CUT_MS);
+          now().interrupt();
+        }
+        await until(() => unlocked(now().snapshot, 'viktor_alibi', 'vault_suffix')
+          && (now().snapshot?.transcripts.some((turn) => turn.interrupted_tail) ?? false));
+        await pause(dwell(1600));
+        since = mark();
+        now().say(DEMO_LINES.confront);
+        await settle(since, 1, () => true, 2800);
+      },
+      safe: async () => {
+        let since = mark();
+        now().dial('3');
+        await settle(since, 1, () => now().snapshot?.state.activeExtension === '3', 1400);
+        since = mark();
+        for (const digit of DEMO_LINES.pin) {
+          now().dial(digit);
+          await pause(dwell(320));
+        }
+        await until(() => now().snapshot?.state.caseSolved === true && unlocked(now().snapshot, 'blackbox_tape4'));
+        // The full replay leaves the verdict playing on the deck.
+        if (run.jump) await settle(since, 1, () => true, 0);
+      },
+    };
+
     (async () => {
-      await until(() => now().online && now().snapshot !== null && now().phase === 'idle');
-      setStatus('running');
-
-      setStep(0);
-      now().pickUp('simulator');
-      await reply(0, undefined, 1600);
-      let seen = replies(now().snapshot);
-      now().say(DEMO_LINES.maren);
-      await reply(seen, () => unlocked(now().snapshot, 'logbook_gap', 'manifest_weight'));
-
-      setStep(1);
-      seen = replies(now().snapshot);
-      now().sayOn('1', DEMO_LINES.cable);
-      await reply(seen + 1, () => unlocked(now().snapshot, 'french_cable') && now().language === 'fr-FR', 2800);
-      seen = replies(now().snapshot);
-      now().say(DEMO_LINES.tape);
-      await reply(seen, () => unlocked(now().snapshot, 'tape4_erasure'), 2800);
-
-      setStep(2);
-      seen = replies(now().snapshot);
-      now().dial('2');
-      await until(() => replies(now().snapshot) > seen && now().speaking);
-      await until(() => now().heardMs() >= VIKTOR_CUT_MS);
-      now().interrupt();
-      await until(() => unlocked(now().snapshot, 'viktor_alibi', 'vault_suffix')
-        && (now().snapshot?.transcripts.some((turn) => turn.interrupted_tail) ?? false));
-      await pause(1600);
-      seen = replies(now().snapshot);
-      now().say(DEMO_LINES.confront);
-      await reply(seen, undefined, 2800);
-
-      setStep(3);
-      seen = replies(now().snapshot);
-      now().dial('3');
-      await reply(seen, () => now().snapshot?.state.activeExtension === '3', 1400);
-      for (const digit of DEMO_LINES.pin) {
-        now().dial(digit);
-        await pause(320);
+      const ready = () => now().online && now().snapshot !== null && now().phase === 'idle';
+      if (run.jump) {
+        setStatus('seeking');
+        setBeat('standby');
+        const fresh = demoSessionId();
+        now().newCase(fresh);
+        await until(() => now().sessionId === fresh && ready());
+      } else {
+        await until(ready);
+        setStatus('running');
       }
-      await until(() => now().snapshot?.state.caseSolved === true && unlocked(now().snapshot, 'blackbox_tape4'));
-      setStep(DEMO_STEPS.length);
-      setStatus('solved');
+      const stop = BEATS.findIndex((item) => item.id === run.target);
+      for (const item of BEATS.slice(1, stop + 1)) {
+        setBeat(item.id);
+        await plays[item.id as Exclude<BeatId, 'standby'>]();
+      }
+      setBeat(run.target);
+      setStatus(run.jump ? 'arrived' : 'solved');
+      if (run.jump) arrive.current?.(BEATS[stop]);
     })().catch((error: Error) => {
       if (!cancelled && error.message === 'stalled') setStatus('stalled');
     });
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [run]);
 
-  return { step, status };
+  const jump = useCallback((target: BeatId) => {
+    setRun((current) => ({ target, jump: true, take: (current?.take ?? 0) + 1 }));
+  }, []);
+
+  return { beat, status, jump };
 }

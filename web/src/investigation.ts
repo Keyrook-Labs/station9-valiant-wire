@@ -45,6 +45,8 @@ type Findings = Pick<CaseState, 'unlockedClues' | 'contradictions'>;
 
 export type InvestigationAction =
   | { type: 'pick'; clue: string }
+  /** Land on a beat: pick its clue and set the timeline strip open or shut. */
+  | { type: 'focus'; clue: string; compare: boolean }
   | { type: 'toggleConflict' }
   | { type: 'close' }
   /** The case changed: drop a selection or strip it no longer supports, such as after a reset. */
@@ -54,6 +56,8 @@ export function investigate(current: Investigation, action: InvestigationAction)
   switch (action.type) {
     case 'pick':
       return { ...current, clue: action.clue, take: current.take + 1 };
+    case 'focus':
+      return { clue: action.clue, take: current.take + 1, conflictOpen: action.compare };
     case 'toggleConflict':
       return { ...current, conflictOpen: !current.conflictOpen };
     case 'close':

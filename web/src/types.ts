@@ -75,11 +75,25 @@ export interface Latency {
   averageTtftMs: number | null;
 }
 
+/** Call figures over the whole case, counted by the server across every relay frame. */
+export interface WireStats {
+  calls: number;
+  /** Calls whose WebSocket carried a valid Twilio signature. */
+  verifiedCalls: number;
+  /** Time on the line, summed over calls. */
+  seconds: number;
+  /** Every key the caller pressed, in order. */
+  dtmfKeys: string;
+  /** Extensions that have spoken to the caller. */
+  extensions: Extension[];
+}
+
 /** GET /api/state/{sessionId} and POST /api/session/{sessionId}/reset */
 export interface Snapshot {
   sessionId: string;
   title: string;
   active: boolean;
+  wire: WireStats;
   state: CaseState;
   characters: Record<Extension, Character>;
   clues: Clue[];

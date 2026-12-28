@@ -4,6 +4,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from time import time
+from types import SimpleNamespace
 from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
@@ -16,6 +17,7 @@ from twilio.request_validator import RequestValidator
 
 from server import llm, story
 from server import app as api
+from server import db as database
 from server.db import Database
 from server.twilio_security import compute_twilio_signature, is_e164, verify_twilio_signature
 
@@ -108,7 +110,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="1.3.0")
+                                   activeCalls=0, version="1.4.0")
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -732,3 +734,158 @@ def test_snapshot_keeps_control_frames_behind_a_long_token_stream(client):
     assert events[0]["frame_type"] == "setup"
     assert [event["payload"]["digit"] for event in events if event["frame_type"] == "dtmf"] == list("1201")
     assert [event["id"] for event in events] == sorted({event["id"] for event in events})
+
+
+def safe_digits():
+    """The console's digit provenance table and statement patterns, read from its source."""
+    source = (api.ROOT / "web" / "src" / "provenance.ts").read_text(encoding="utf-8")
+    table = source.split("export const SAFE_DIGITS = [", 1)[1].split("] as const;", 1)[0]
+    digits = re.findall(r"slot: '(D\d)', digit: '(\d)', clue: '(\w+)', extension: '(\d)'", table)
+    block = source.split("export const DIGIT_STATEMENTS", 1)[1].split("};", 1)[0]
+    facts = clue_facts()
+    statements = {clue: re.compile(literal, re.IGNORECASE) if literal else facts[reference]
+                  for clue, literal, reference in re.findall(r"(\w+): (?:/(.+)/i|CLUE_FACTS\.(\w+)),", block)}
+    return digits, statements
+
+
+def console_beats():
+    """The console's milestone table, read from its source."""
+    source = (api.ROOT / "web" / "src" / "demo.ts").read_text(encoding="utf-8")
+    block = source.split("export const BEATS: readonly Beat[] = [", 1)[1].split("\n];", 1)[0]
+    pattern = r"id: '(\w+)', label: '([^']+)'.*?unlocks: \[([^\]]*)\], focus: (null|'\w+'), compare: (true|false)"
+    return [(beat, label, re.findall(r"'(\w+)'", unlocks), None if focus == "null" else focus.strip("'"),
+             compare == "true") for beat, label, unlocks, focus, compare in re.findall(pattern, block, re.DOTALL)]
+
+
+def guided_beats(socket):
+    """Plays the guided replay script over the relay, yielding each beat id once it is complete."""
+    lines = demo_lines()
+    open_call(socket, session="demo-beats")
+    prompt(socket, lines["maren"])
+    speech(socket)
+    yield "harbour"
+    dial(socket, "1")
+    speech(socket)
+    prompt(socket, lines["cable"])
+    speech(socket)
+    prompt(socket, lines["tape"], "fr-FR")
+    speech(socket)
+    yield "lighthouse"
+    dial(socket, "2")
+    alibi, _ = speech(socket)
+    socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": alibi.split(" until", 1)[0],
+                      "durationUntilInterruptMs": 4400})
+    prompt(socket, lines["confront"])
+    speech(socket)
+    yield "contradiction"
+    dial(socket, "3")
+    speech(socket)
+    dial(socket, "7419")
+    speech(socket)
+    yield "safe"
+
+
+def test_safe_digit_provenance_matches_the_story():
+    digits, statements = safe_digits()
+    assert [slot for slot, *_ in digits] == ["D1", "D2", "D3", "D4"]
+    assert "".join(digit for _, digit, *_ in digits) == story.PIN
+    pairs = {}
+    for _, digit, clue, extension in digits:
+        assert story.CLUES[clue][0] == extension
+        pairs[clue] = pairs.get(clue, "") + digit
+    assert pairs == {"french_cable": "74", "vault_suffix": "19"}
+    assert set(statements) == set(pairs)
+    asked = {"french_cable": ["Read the cable, in English.", "Lisez le câble."],
+             "vault_suffix": ["You're lying about 21:22."]}
+    for clue, prompts in asked.items():
+        extension = story.CLUES[clue][0]
+        assert pairs[clue] in story.CLUES[clue][2]
+        for text in prompts:
+            reply = story.mock_respond(text, story.new_state() | {"activeExtension": extension})
+            assert story.Action("unlock_clue", clue) in reply.actions
+            assert statements[clue].search(reply.text), (clue, reply.text)
+        # Picking up an extension never gives its digits away.
+        assert not statements[clue].search(story.GREETINGS[extension])
+
+
+def test_guided_script_puts_every_safe_digit_on_the_wire(client):
+    digits, statements = safe_digits()
+    with client.websocket_connect("/ws/relay") as socket:
+        assert list(guided_beats(socket)) == ["harbour", "lighthouse", "contradiction", "safe"]
+    saved = state(client, "demo-beats")
+    for slot, _, clue, extension in digits:
+        assert clue in saved["state"]["unlockedClues"], slot
+        assert any(turn["role"] == "assistant" and turn["extension"] == extension
+                   and statements[clue].search(turn["text"]) for turn in saved["transcripts"]), slot
+
+
+def test_each_beat_lands_on_evidence_that_can_be_cross_highlighted(client):
+    beats = console_beats()
+    assert [label for _, label, *_ in beats] == [
+        "Standby", "Harbour Check", "Lighthouse Signal", "Contradiction Caught", "Safe 7-4-1-9 Open"]
+    assert beats[0][2:] == ([], None, False)
+    facts, expected = clue_facts(), []
+    with client.websocket_connect("/ws/relay") as socket:
+        for (beat, _, unlocks, focus, compare), played in zip(beats[1:], guided_beats(socket)):
+            assert beat == played
+            expected += unlocks
+            saved = state(client, "demo-beats")
+            assert sorted(saved["state"]["unlockedClues"]) == sorted(expected)
+            assert focus in unlocks
+            extension = story.CLUES[focus][0]
+            assert any(turn["role"] == "assistant" and turn["extension"] == extension
+                       and facts[focus].search(turn["text"]) for turn in saved["transcripts"]), beat
+            # The timeline strip opens only where the contradiction and both accounts are on file.
+            if compare:
+                assert "viktor_timeline" in saved["state"]["contradictions"]
+                assert {"tape4_erasure", "viktor_alibi"} <= set(saved["state"]["unlockedClues"])
+    assert sorted(expected) == sorted(story.CLUES)
+
+
+def test_dossier_figures_while_in_progress_and_once_solved(client):
+    assert state(client, "demo-beats")["wire"] == {
+        "calls": 0, "verifiedCalls": 0, "seconds": 0, "dtmfKeys": "", "extensions": []}
+    with client.websocket_connect("/ws/relay") as socket:
+        beats = guided_beats(socket)
+        assert next(beats) == "harbour"
+        midway = state(client, "demo-beats")
+        assert midway["wire"] | {"seconds": 0} == {
+            "calls": 1, "verifiedCalls": 0, "seconds": 0, "dtmfKeys": "", "extensions": ["0"]}
+        assert midway["wire"]["seconds"] > 0
+        # Nothing the caller has not earned reaches the report.
+        assert midway["state"]["caseSolved"] is False
+        assert [clue["id"] for clue in midway["clues"] if clue["description"]] == ["logbook_gap", "manifest_weight"]
+        list(beats)
+        solved = state(client, "demo-beats")
+        assert solved["state"]["caseSolved"] is True
+        assert solved["state"]["interruptionCount"] == 1
+        assert solved["wire"]["dtmfKeys"] == "1237419"
+        assert solved["wire"]["extensions"] == ["0", "1", "2", "3"]
+        assert solved["wire"]["seconds"] >= midway["wire"]["seconds"]
+    closed = state(client, "demo-beats")
+    assert closed["protocolEvents"][-1]["payload"] == {"type": "disconnect"}
+    assert closed["wire"]["seconds"] >= solved["wire"]["seconds"]
+    # The clock stops with the call.
+    assert state(client, "demo-beats")["wire"] == closed["wire"]
+
+
+def test_wire_time_sums_calls_and_runs_to_now_only_while_live(tmp_path, monkeypatch):
+    db = Database(tmp_path / "wire.sqlite")
+    clock = [0.0]
+    monkeypatch.setattr(database, "time", SimpleNamespace(time=lambda: clock[0]))
+
+    def at(moment, frame, caller="caller"):
+        clock[0] = moment
+        db.log_frame(caller, "inbound", frame)
+
+    at(100, {"type": "setup", "signatureVerified": True})
+    at(102, {"type": "dtmf", "digit": "1"})
+    at(130, {"type": "disconnect"})
+    at(500, {"type": "setup", "signatureVerified": False})
+    # A field a caller sends on its own frame must not count as a verified signature.
+    at(505, {"type": "info", "signatureVerified": True})
+    at(510, {"type": "dtmf", "digit": "7"})
+    at(900, {"type": "setup", "signatureVerified": True}, caller="someone-else")
+    assert db.wire_stats("caller") == {
+        "calls": 2, "verifiedCalls": 1, "seconds": 40.0, "dtmfKeys": "17", "extensions": []}
+    assert db.wire_stats("caller", live=True, now=560)["seconds"] == 90.0

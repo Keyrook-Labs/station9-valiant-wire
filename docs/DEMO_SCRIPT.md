@@ -18,7 +18,7 @@ Rule for the edit: a live call is working within the first 10–15 seconds. Cut 
 
 ### What moves on screen during a phone call
 
-Everything follows a PSTN call once **Follow** is on: patch cord, transcript, status lamp, clues, chart, vault tubes, seals and the tape deck. The deck reads the relay frames the server sends to Twilio:
+Everything follows a PSTN call once **Follow** is on: patch cord, transcript, status lamp, clues, chart, lock proofs, case beat rail, vault tubes, seals, the Case Dossier and the tape deck. The deck reads the relay frames the server sends to Twilio:
 
 - The ring cue puts the deck in its ringing pattern for about 1.4 s.
 - The reels spin and the VU needle moves while Twilio voices a reply. The run time is estimated from the reply length (15 characters a second, plus 1.2 s), because tokens arrive faster than Twilio speaks them.
@@ -44,7 +44,7 @@ Caption: `LIVE PHONE CALL · Twilio ConversationRelay`
 |---|---|---|---|
 | 0:15 | Speak | "What happened during the radar blackout?" | "The radar went dark at twenty-one fourteen" |
 | 0:22 | **Press `1`.** Cord swings to MOREAU | — | patch click, "Radio archive, Moreau speaking." |
-| 0:27 | Speak | "Bonjour, read me the coastguard cable." | radio static, "Code soixante-quatorze. Déroutez le Valiant vers le secteur de la balise." Plate flips to **FR-FR** |
+| 0:27 | Speak | "Bonjour, read me the coastguard cable." | radio static, "Code soixante-quatorze. Déroutez le Valiant vers le secteur de la balise." Plate flips to **FR-FR**. Lock proofs **D1** and **D2** warm up: 7, 4, `EX-03` |
 | 0:36 | Speak | "En anglais. Qui a effacé la bande quatre ?" | "Tape Four was wiped at twenty-one twenty-two". Plate returns to **EN-US** |
 
 VO at 0:40: "Seventy-four. Remember it."
@@ -57,7 +57,7 @@ VO at 0:40: "Seventy-four. Remember it."
 | 0:54 | Talk over him | "You're lying! Tape Four was wiped at twenty-one twenty-two." | Audio stops mid-sentence. Reels jolt back, VU needle pegs red |
 | 1:00 | Zoom on intercept log | — | Red strikethrough and **ROLLED BACK** |
 | 1:05 | Let him answer. If silent, ask "What was that?" | | "You cut me off. Let me finish… The backup reel ends in one nine." |
-| 1:17 | Zoom on case ledger | — | **CONTRADICTION** `viktor_timeline`, chart label `REEL ··19` |
+| 1:17 | Zoom on case ledger | — | **CONTRADICTION** `viktor_timeline`, chart label `REEL ··19`, lock proofs 4/4 (`D3`, `D4`: 1, 9, `EX-06`) |
 
 VO at 1:00: "The server keeps only what I actually heard. He can't remember saying the rest."
 
@@ -70,6 +70,7 @@ VO at 1:00: "The server keeps only what I actually heard. He can't remember sayi
 | 1:36 | **Press `7` `4` `1` `9`** one at a time, phone keypad in frame. Each tube lights | keypad tones |
 | 1:42 | | vault unlock cue, "Case Solved! Harbor Chief Viktor Lind deliberately diverted MV Valiant…" |
 | 1:47 | Hold on the chart and ledger | Crimson diversion course lights, **CASE CLOSED** |
+| 1:50 | Click **Case Dossier** in the ledger head, hold, then `Esc` | **DECLASSIFIED // STATION 9**, the 8-minute contradiction and four digit proofs with their quotes |
 
 The chart shows 6/7 here because this route skips the Bergen manifest.
 
@@ -93,6 +94,13 @@ Do not show the console key or your phone number. Blur the `sessionId` if you wi
 |---|---|
 | `docs/architecture.svg`, full frame | "One FastAPI process. Twilio ConversationRelay handles speech both ways over a signed WebSocket. The server owns the story, the model only voices it, and SQLite keeps the case." |
 | End card: **Station 9: Valiant Wire**, phone number, repo URL, `Track 2 · The Voice-First NPC` | "Station Nine is on the line. Call it." |
+
+## v1.4 extras for retakes and B-roll
+
+- **Case beat rail** (under the intercept head): **Standby**, **Harbour Check**, **Lighthouse Signal**, **Contradiction Caught**, **Safe 7-4-1-9 Open**. A key winds a throwaway case to that moment in the browser simulator. It is handy for close-ups, but it is not your phone call, so do not present it as one.
+- **Digit cells.** Click a lit `D1`–`D4` cell to light its ledger card, chart pin and intercept line in one shot.
+- **Print A4 Dossier** gives a one-page prop for a desk shot.
+- Test count, if you quote one: 129 automated tests (53 pytest, 76 Vitest).
 
 ## Pre-upload check
 

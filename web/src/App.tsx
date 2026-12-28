@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useReducer, useState } from 'react';
-import { DemoStrip } from './components/DemoStrip';
+import { BeatStepper } from './components/BeatStepper';
+import { CaseDossier } from './components/CaseDossier';
 import { EvidenceBoard } from './components/EvidenceBoard';
 import { InterceptTranscript, type Recall } from './components/InterceptTranscript';
 import { NauticalChart } from './components/NauticalChart';
 import { OutboundModal, ProtocolDrawer } from './components/ProtocolDrawer';
 import { SwitchboardPanel } from './components/SwitchboardPanel';
-import { isDemo, useDemo } from './demo';
+import { beatsReached, isDemo, useDemo, type Beat, type BeatId } from './demo';
 import { NO_INVESTIGATION, clueTurnIndex, investigate } from './investigation';
 import { useStation, type Station } from './useStation';
 
 const DEMO = isDemo(location.search);
 
-function Header({ station, onInspect, onOutbound, inspecting }: {
-  station: Station; onInspect: () => void; onOutbound: () => void; inspecting: boolean;
+function Header({ station, rehearsal, onInspect, onOutbound, inspecting }: {
+  station: Station; rehearsal: boolean; onInspect: () => void; onOutbound: () => void; inspecting: boolean;
 }) {
   const { health, phase, online, snapshot } = station;
   const [confirming, setConfirming] = useState(false);
@@ -46,9 +47,9 @@ function Header({ station, onInspect, onOutbound, inspecting }: {
         >
           {station.voicePreview ? 'OS Voice: On' : 'OS Voice: Off'}
         </button>
-        <a className="nav-link" href={DEMO ? './' : '?demo=1'}
-          title={DEMO ? 'Leave the guided replay and return to your own case' : 'Watch a full guided playthrough on a fresh case'}>
-          {DEMO ? 'Exit Replay' : 'Guided Replay'}
+        <a className="nav-link" href={rehearsal ? './' : '?demo=1'}
+          title={rehearsal ? 'Leave the rehearsal and return to your own case' : 'Watch a full guided playthrough on a fresh case'}>
+          {rehearsal ? 'Exit Replay' : 'Guided Replay'}
         </a>
         <button type="button" onClick={onInspect} aria-expanded={inspecting}>Protocol Inspector</button>
         {health?.outboundEnabled && <button type="button" onClick={onOutbound}>Outbound Call</button>}
@@ -71,13 +72,24 @@ function Header({ station, onInspect, onOutbound, inspecting }: {
 
 export default function App() {
   const station = useStation({ demo: DEMO });
-  const demo = useDemo(station, DEMO);
-  const [panel, setPanel] = useState<'none' | 'protocol' | 'outbound'>('none');
+  const [panel, setPanel] = useState<'none' | 'protocol' | 'outbound' | 'dossier'>('none');
   const [investigation, dispatch] = useReducer(investigate, NO_INVESTIGATION);
+  // True once the console is showing a throwaway case, whether from ?demo=1 or a beat jump.
+  const [rehearsal, setRehearsal] = useState(DEMO);
+  const land = useCallback((beat: Beat) => {
+    if (beat.focus) dispatch({ type: 'focus', clue: beat.focus, compare: beat.compare });
+  }, []);
+  const demo = useDemo(station, DEMO, land);
   const { dial, snapshot } = station;
+  const jump = (beat: BeatId) => {
+    setRehearsal(true);
+    dispatch({ type: 'close' });
+    demo.jump(beat);
+  };
 
   const turns = snapshot?.transcripts ?? [];
   const clues = snapshot?.clues ?? [];
+  const fresh = station.phase === 'idle' && !snapshot?.active && !snapshot?.state.unlockedClues.length;
   const picked = clues.find((clue) => clue.unlocked && clue.id === investigation.clue);
   const revealed = picked && turns[clueTurnIndex(picked, turns)];
   // Exhibits carry the clue's ledger number.
@@ -103,9 +115,10 @@ export default function App() {
   }, [dial, panel]);
 
   return (
-    <div className="app">
+    <div className={`app${panel === 'dossier' ? ' printing-dossier' : ''}`}>
       <Header
         station={station}
+        rehearsal={rehearsal}
         inspecting={panel === 'protocol'}
         onInspect={() => setPanel('protocol')}
         onOutbound={() => setPanel('outbound')}
@@ -117,12 +130,20 @@ export default function App() {
         </div>
       )}
       <main>
-        <SwitchboardPanel station={station} />
+        <SwitchboardPanel station={station} selected={picked?.id ?? null} onPick={pick} />
         <div className="records">
           <InterceptTranscript
             turns={turns}
             live={station.live}
-            aside={DEMO ? <DemoStrip step={demo.step} status={demo.status} /> : null}
+            rail={(
+              <BeatStepper
+                reached={beatsReached(snapshot?.state)}
+                beat={demo.beat}
+                status={demo.status}
+                fresh={fresh}
+                onJump={jump}
+              />
+            )}
             focusCut={demo.status === 'solved'}
             recall={recall}
           />
@@ -140,12 +161,14 @@ export default function App() {
               onPick={pick}
               conflictOpen={investigation.conflictOpen}
               onToggleConflict={() => dispatch({ type: 'toggleConflict' })}
+              onDossier={() => setPanel('dossier')}
             />
           </div>
         </div>
       </main>
       {panel === 'protocol' && <ProtocolDrawer station={station} onClose={() => setPanel('none')} />}
       {panel === 'outbound' && <OutboundModal station={station} onClose={() => setPanel('none')} />}
+      {panel === 'dossier' && <CaseDossier snapshot={snapshot} onClose={() => setPanel('none')} />}
     </div>
   );
 }

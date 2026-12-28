@@ -65,11 +65,11 @@ function Turn({ turn, index, recall }: { turn: TranscriptTurn; index: number; re
   );
 }
 
-export function InterceptTranscript({ turns, live, aside, focusCut = false, recall = null }: {
+export function InterceptTranscript({ turns, live, rail, focusCut = false, recall = null }: {
   turns: TranscriptTurn[];
   live: LiveTurn | null;
-  /** Extra hardware shown in the panel head, such as the guided replay rail. */
-  aside?: ReactNode;
+  /** Extra hardware mounted under the panel head, such as the beat stepper. */
+  rail?: ReactNode;
   /** Centers the most recent rolled-back turn instead of following the newest line. */
   focusCut?: boolean;
   recall?: Recall | null;
@@ -113,9 +113,9 @@ export function InterceptTranscript({ turns, live, aside, focusCut = false, reca
     <section className="transcript" aria-label="Intercept log">
       <div className="panel-head">
         <h2>Station 9 wire intercept</h2>
-        {aside}
         <span className="mono">{turns.length} {turns.length === 1 ? 'entry' : 'entries'} · 1987-11 · UTC</span>
       </div>
+      {rail}
       <div className="telex" ref={list}>
         <div className="paper">
           <p className="telex-header mono">

@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Mic, Phone, PhoneOff } from 'lucide-react';
 import { DTMF_KEYS } from '../audio';
+import { safeProofs } from '../provenance';
 import type { DtmfKey, Extension } from '../types';
 import type { Station } from '../useStation';
+import { LockProofs } from './LockProofs';
 import { TapeDeck } from './TapeDeck';
 
 export const EXTENSIONS: { id: Extension; name: string; role: string; plate: string; note?: string }[] = [
@@ -225,7 +227,12 @@ function Nixie({ buffer, solved, inVault }: { buffer: string; solved: boolean; i
   );
 }
 
-export function SwitchboardPanel({ station }: { station: Station }) {
+export function SwitchboardPanel({ station, selected = null, onPick }: {
+  station: Station;
+  /** The picked clue, which rings the lock proofs it backs. */
+  selected?: string | null;
+  onPick?: (clue: string) => void;
+}) {
   const [draft, setDraft] = useState('');
   const timers = useRef<number[]>([]);
   const { snapshot, phase, transport, language } = station;
@@ -341,6 +348,8 @@ export function SwitchboardPanel({ station }: { station: Station }) {
       </section>
 
       <PatchBay active={extension} live={inCall} onPatch={(id) => dialSequence(patchDigits(extension, id))} />
+
+      <LockProofs proofs={safeProofs(snapshot)} selected={selected} onPick={onPick} />
 
       <section className="dialer" aria-label="Keypad">
         <div className="keypad">

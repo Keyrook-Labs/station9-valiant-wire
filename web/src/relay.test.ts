@@ -3,7 +3,7 @@ import {
   CHARS_PER_SECOND, DTMF_FREQUENCIES, DTMF_KEYS, Speaker, armFoley, cuePath, foleyReady, playFoley, resetFoley,
   sentenceBoundary, setFoleyMuted, spokenPrefix,
 } from './audio';
-import { DEMO_LINES, DEMO_STEPS, VIKTOR_CUT_MS, isDemo } from './demo';
+import { BEATS, DEMO_LINES, VIKTOR_CUT_MS, isDemo } from './demo';
 import { isUnsaved, utcStamp } from './components/InterceptTranscript';
 import {
   CALLOUTS, CHART_HEIGHT, CHART_PLOTS, CHART_WIDTH, FIXED_LABELS, labelBox, overlaps, plotted,
@@ -339,7 +339,8 @@ describe('guided replay', () => {
   });
 
   it('walks all four extensions and dials the vault code', () => {
-    expect(DEMO_STEPS).toHaveLength(4);
+    // Standby, then one beat per extension.
+    expect(BEATS).toHaveLength(5);
     expect(DEMO_LINES.pin.join('')).toBe('7419');
     expect(DEMO_LINES.cable).toMatch(/^Bonjour/);
     // Viktor's alibi at 15 characters a second: the cut lands on "Pier Two", before "until twenty-one thirty".

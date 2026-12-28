@@ -64,6 +64,7 @@ def snapshot(db: Database, hub: ConsoleLiveHub, caller_hash: str) -> dict:
         "sessionId": caller_hash,
         "title": story.TITLE,
         "active": caller_hash in hub.active,
+        "wire": db.wire_stats(caller_hash, live=caller_hash in hub.active),
         "state": state,
         "characters": story.CHARACTERS,
         "clues": [
@@ -433,4 +434,6 @@ class RelaySession:
             finally:
                 if self.caller_hash is not None:
                     self.hub.active.discard(self.caller_hash)
+                    # The socket close is the only hang-up signal, and it ends the call's wire time.
+                    self.log_frame("inbound", {"type": "disconnect"})
                     self.broadcast()

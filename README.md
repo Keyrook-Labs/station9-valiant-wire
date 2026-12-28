@@ -6,17 +6,19 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-100%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.3.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-129%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.4.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
 
-| Standby: the switchboard before the first call | Solved: the `?demo=1` guided replay at 7/7 clues, with the French cable picked |
+| Standby: the switchboard before the first call | Solved: the `?demo=1` guided replay, with lock proof D1 picked |
 | --- | --- |
-| ![Station 9 console on standby: patch bay, reel-to-reel deck, blank teleprinter paper and an empty Admiralty chart](docs/screenshot-standby.png) | ![Station 9 console after the guided replay: clue 03 highlighted in the case ledger, its Beacon 74 pin ringed in brass on the chart, the French cable inked on the wire intercept as Exhibit 03, Nixie tubes reading 7419 OPEN](docs/screenshot-solved.png) |
+| ![Station 9 console on standby: patch bay, reel-to-reel deck, four sealed lock proofs, the case beat rail, blank teleprinter paper and an empty Admiralty chart](docs/screenshot-standby.png) | ![Station 9 console after the guided replay: lock proofs D1 to D4 lit amber with D1 picked, its French cable inked on the wire intercept as Exhibit 03, its Beacon 74 pin ringed on the chart and clue 03 highlighted in the case ledger, Nixie tubes reading 7419 OPEN](docs/screenshot-solved.png) |
 
-Both captures are 1280×800 from the mock-provider simulator (`LLM_PROVIDER=mock`), with no keys configured.
+![Case Dossier: a typed 1987 Royal Navy and HM Coastguard incident report on manila paper, stamped DECLASSIFIED // STATION 9, with the verified 8-minute timeline contradiction, four digit proofs with their intercept quotes, and ConversationRelay telemetry](docs/screenshot-dossier.png)
+
+*The Case Dossier after the same replay.* All three captures are 1280×800 from the mock-provider simulator (`LLM_PROVIDER=mock`), with no keys configured.
 
 ---
 
@@ -36,6 +38,12 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 4. **Companion 1987 Intercept Console & Zero-Friction Testing:**
    - **PSTN Phone Call / Twilio Voice JS SDK:** Dial the live Twilio number or press **Via Twilio** for a WebRTC call (`@twilio/voice-sdk`). While the console follows a live call, the tape deck tracks it from the relay frames on `/ws/console`: the deck rings on the `ring.wav` cue, the reels run while Twilio voices the streamed `text` tokens (timed from the reply length at 15 characters a second, plus 1.2 s), and every `rollback` jolts the reels backwards for 0.35 s with the VU needle pegged in the red.
    - **Built-in ConversationRelay Browser Simulator:** Speaks the exact same `/ws/relay` JSON frame protocol (`setup`, `prompt`, `dtmf`, `interrupt`, `text`, `play`, `language`) with real ITU-T Web Audio DTMF tones, procedural `.wav` cues, a reel-to-reel tape deck with VU meter, and a real-time Protocol Inspector drawer — works immediately even with zero paid API keys (`LLM_PROVIDER=mock`).
+
+### What the console adds in v1.4
+
+- **Lock proofs for the safe code.** Four cells above the keypad (`D1` to `D4`) start sealed. The French cable lights `D1` and `D2` (7, 4) with exhibit `EX-03`, and Viktor's reel digits light `D3` and `D4` (1, 9) with `EX-06`. Click a lit cell to pick that clue: its ledger card, chart pin and intercept line light up together. A safe opened without the intercepts shows **NO PROOF**.
+- **Case Dossier.** The button in the case ledger opens a typed 1987 Royal Navy / HM Coastguard incident report, stamped **IN PROGRESS** until the safe opens and **DECLASSIFIED // STATION 9** after. It sets out the 21:22 versus 21:30 contradiction, each digit's source channel and intercept quote, and the ConversationRelay figures: channels patched, barge-ins handled, DTMF digits, total wire time and whether Twilio signed the call. **Print A4 Dossier** puts it on one page, and **Copy Case Report** copies it as plain text. It shows only what the case has unlocked.
+- **Case beat rail.** Keys under the intercept head jump to **Standby**, **Harbour Check**, **Lighthouse Signal**, **Contradiction Caught** or **Safe 7-4-1-9 Open**. A jump opens a throwaway case and winds it on over the real `/ws/relay` simulator in a few seconds, then leaves the call open for you to take over. Your own case is not touched; **Exit Replay** returns to it.
 
 ### What the console adds in v1.3
 
@@ -74,14 +82,16 @@ LLM_PROVIDER=mock .venv/bin/uvicorn server.app:app --host 127.0.0.1 --port 8091
 
 ### Guided Replay
 
-Press **Guided Replay** in the header, or open `http://127.0.0.1:8091/?demo=1`. The console sends the same relay frames your clicks would, in about 30 seconds:
+Press **Guided Replay** in the header, or open `http://127.0.0.1:8091/?demo=1`. The console sends the same relay frames your clicks would, in under 30 seconds:
 
 1. Picks up. Maren Solberg gives the radar blackout and the Bergen manifest (`logbook_gap`, `manifest_weight`).
 2. Patches EXT 1 and speaks French to Dr. Moreau. The server switches the line from `en-US` to `fr-FR` and he answers in French (`french_cable`, `tape4_erasure`).
 3. Patches EXT 2 and hits **CUT IN** while Viktor Lind is mid-alibi. The rollback to `utteranceUntilInterrupt` is struck through on the wire paper, then he is confronted (`viktor_alibi`, `vault_suffix`).
 4. Patches EXT 3 and dials `7-4-1-9`. The Nixie tubes read `7 4 1 9 · OPEN` and the ledger closes the case at 7/7.
 
-The replay uses its own `demo-…` session id, kept out of `localStorage`, so it never touches the case in progress on that browser. Without `?demo=1` the console behaves exactly as before. Click anywhere during the replay to enable the hardware sounds; browsers block audio until a user gesture.
+To skip to one moment, press its key on the **case beat rail** instead. The rail works with or without `?demo=1`, and the last key's label gives away the code.
+
+The replay and the beat jumps use their own `demo-…` session ids, kept out of `localStorage`, so they never touch the case in progress on that browser. Click anywhere during the replay to enable the hardware sounds; browsers block audio until a user gesture.
 
 ### Connecting Live Twilio PSTN & Voice JS SDK
 
@@ -109,10 +119,10 @@ Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook,
 ## Running Tests
 
 ```bash
-# Backend: 48 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns)
+# Backend: 53 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns, safe digit provenance, dossier wire figures, beat cross-highlights)
 .venv/bin/pytest -v
 
-# Frontend: TypeScript strict check + 52 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry)
+# Frontend: TypeScript strict check + 76 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry, lock proofs, incident dossier, beat stepper)
 cd web && npm run typecheck && npm test
 ```
 

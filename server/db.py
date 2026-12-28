@@ -167,6 +167,36 @@ class Database:
             event["payload"] = json.loads(event.pop("payload_json"))
         return state, turns, events
 
+    def wire_stats(self, caller_hash: str, *, live: bool = False, now: float | None = None) -> dict:
+        """Call figures over the whole case, not the capped snapshot window.
+
+        A call runs from its setup frame to its last frame (the disconnect), or to `now` while live.
+        """
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            calls = conn.execute("""
+                SELECT MIN(created_at) AS started, MAX(created_at) AS ended,
+                       MAX(frame_type = 'setup' AND json_extract(payload_json, '$.signatureVerified') IS 1) AS verified
+                FROM (SELECT frame_type, payload_json, created_at,
+                             SUM(frame_type = 'setup') OVER (ORDER BY id) AS call_no
+                      FROM protocol_events WHERE caller_hash=?)
+                WHERE call_no > 0 GROUP BY call_no ORDER BY call_no
+            """, (caller_hash,)).fetchall()
+            keys = conn.execute("""
+                SELECT json_extract(payload_json, '$.digit') FROM protocol_events
+                WHERE caller_hash=? AND frame_type='dtmf' AND direction='inbound' ORDER BY id
+            """, (caller_hash,)).fetchall()
+            extensions = conn.execute("""
+                SELECT DISTINCT extension FROM transcripts
+                WHERE caller_hash=? AND role='assistant' ORDER BY extension
+            """, (caller_hash,)).fetchall()
+        seconds = sum(call["ended"] - call["started"] for call in calls)
+        if live and calls:
+            seconds += (time.time() if now is None else now) - calls[-1]["ended"]
+        return dict(calls=len(calls), verifiedCalls=sum(call["verified"] for call in calls),
+                    seconds=round(max(0.0, seconds), 1), dtmfKeys="".join(row[0] for row in keys),
+                    extensions=[row[0] for row in extensions])
+
     def reset_session(self, caller_hash: str) -> None:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
