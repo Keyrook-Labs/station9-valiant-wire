@@ -69,8 +69,10 @@ Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for c
 - The console's tape deck follows a real phone call from the relay frames: reels run while Twilio speaks, and a barge-in jolts them backwards and pegs the VU meter.
 - The sea chart plots the case as you solve it: MV Valiant's dead-reckoning track, the 21:14 radar gap in vermilion, and a numbered pin for each of the seven clues.
 - The switchboard has mechanical sound: jack clicks, teleprinter ticks and a solenoid on CUT IN, all synthesized in Web Audio and silent until the first click.
+- Evidence is cross-linked: click a clue and its chart pin pulses while the intercept scrolls to the line that revealed it. The contradiction stamp lays Viktor's 21:30 alibi beside the 21:22 wipe.
+- The Protocol Inspector reads out time to first token, barge-in rollbacks, language switches, DTMF keys and whether the call's Twilio signature was verified.
 - `?demo=1` plays the whole case in about 30 seconds on a throwaway session, for judges without a phone.
-- 84 automated tests (46 backend, 38 frontend) cover signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions and the guided replay script.
+- 100 automated tests (48 backend, 52 frontend) cover signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions, the guided replay script, evidence cross-links and inspector telemetry.
 
 ## What we learned
 
@@ -121,7 +123,7 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 >
 > **2. Browser, through Twilio (Voice JS SDK).** `<Delete this block if not configured.>` Open `https://<host>/`, press **Via Twilio**, allow the microphone, and use the on-screen keypad. The console does not follow this call without an operator key, and each browser call starts a new case.
 >
-> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session in about 30 seconds: French switch, a CUT IN rollback on Viktor, and the vault code. Click anywhere to hear the switchboard sounds.
+> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session in about 30 seconds: French switch, a CUT IN rollback on Viktor, and the vault code. Click anywhere to hear the switchboard sounds. Then click any clue or chart pin to jump to the line that revealed it, and the CONTRADICTION stamp to compare the two timestamps.
 >
 > **4. Browser simulator (no phone).** Open `https://<host>/`, press **Pick Up**, then type, use **Hold to Talk** (where the browser supports speech recognition), or click the **Field notes** lines. **CUT IN** interrupts a character. **Protocol Inspector** shows every frame. This path does not use Twilio.
 

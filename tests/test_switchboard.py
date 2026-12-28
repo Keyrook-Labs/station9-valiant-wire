@@ -108,7 +108,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="1.2.0")
+                                   activeCalls=0, version="1.3.0")
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -188,6 +188,8 @@ def test_signed_twilio_relay_broadcasts_pstn_call(client, monkeypatch):
             assert event["sessionId"] == caller_hash
             assert event["snapshot"]["state"]["callCount"] == 1
             assert state(client, caller_hash)["active"] is True
+            logged = state(client, caller_hash)["protocolEvents"]
+            assert next(item for item in logged if item["frame_type"] == "setup")["payload"]["signatureVerified"] is True
 
 
 def test_unsigned_pstn_rejected_but_local_simulator_can_connect(client, monkeypatch):
@@ -429,6 +431,7 @@ def test_console_receives_setup_protocol_and_state(client):
             setup = expect_console(console, lambda msg: msg["type"] == "protocol")
             assert setup["event"]["frame_type"] == "setup"
             assert setup["event"]["direction"] == "inbound"
+            assert setup["event"]["payload"]["signatureVerified"] is False
             assert "from" not in setup["event"]["payload"]
             live = expect_console(console, lambda msg: msg["type"] == "state")
             assert live["snapshot"]["state"]["callCount"] == 1
@@ -683,3 +686,49 @@ def test_guided_demo_script_solves_the_case_over_the_relay(client):
     cut = next(turn for turn in saved["transcripts"] if turn["interrupted_tail"])
     assert cut["text"] == prefix and cut["interrupted_tail"].startswith(" until twenty-one thirty")
     assert [turn["language"] for turn in saved["transcripts"] if turn["role"] == "assistant"].count("fr-FR") == 2
+
+
+def clue_facts():
+    """The patterns the console uses to find the wire entry that revealed a clue, read from its source."""
+    source = (api.ROOT / "web" / "src" / "investigation.ts").read_text(encoding="utf-8")
+    block = source.split("export const CLUE_FACTS", 1)[1].split("};", 1)[0]
+    return {clue: re.compile(pattern, re.IGNORECASE) for clue, pattern in re.findall(r"(\w+): /(.+)/i,", block)}
+
+
+def test_console_clue_patterns_match_every_line_that_unlocks_a_clue():
+    facts = clue_facts()
+    assert set(facts) == set(story.CLUES)
+    asked = {
+        "0": ["What about the radar?", "What does the Bergen manifest say?"],
+        "1": ["Read the cable, in English.", "Lisez le câble.", "Who wiped Tape 4? English please.",
+              "Qui a effacé la bande quatre ?"],
+        "2": ["You're lying about 21:22."],
+    }
+    replies = [(extension, story.mock_respond(text, story.new_state() | {"activeExtension": extension}))
+               for extension, prompts in asked.items() for text in prompts]
+    replies += [("2", story.greeting("2")), ("3", story.vault_reply(story.PIN))]
+    unlocked = set()
+    for extension, reply in replies:
+        for action in reply.actions:
+            if action.kind == "unlock_clue":
+                assert story.CLUES[action.value][0] == extension
+                assert facts[action.value].search(reply.text), (action.value, reply.text)
+                unlocked.add(action.value)
+    assert unlocked == set(story.CLUES)
+    # Greetings only name topics. Viktor's is the exception: it states the alibi.
+    for extension, line in story.GREETINGS.items():
+        stated = [clue for clue, fact in facts.items() if story.CLUES[clue][0] == extension and fact.search(line)]
+        assert stated == (["viktor_alibi"] if extension == "2" else [])
+
+
+def test_snapshot_keeps_control_frames_behind_a_long_token_stream(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        for digit in "1201":
+            dial(socket, digit)
+            speech(socket)
+    events = state(client)["protocolEvents"]
+    assert sum(event["frame_type"] == "text" for event in events) <= 100 < len(events)
+    assert events[0]["frame_type"] == "setup"
+    assert [event["payload"]["digit"] for event in events if event["frame_type"] == "dtmf"] == list("1201")
+    assert [event["id"] for event in events] == sorted({event["id"] for event in events})

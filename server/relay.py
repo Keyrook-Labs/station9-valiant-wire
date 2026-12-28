@@ -276,7 +276,9 @@ class RelaySession:
         self.state = self.db.start_call(caller_hash)
         self.caller_hash = caller_hash
         self.hub.active.add(caller_hash)
-        self.log_frame("inbound", {"type": "setup", "callSid": call_sid, "sessionId": caller_hash})
+        # The handshake result is stamped on the logged frame so the inspector reports it from the wire.
+        self.log_frame("inbound", {"type": "setup", "callSid": call_sid, "sessionId": caller_hash,
+                                   "signatureVerified": self.twilio})
         self.broadcast()
         self.start_generation(self.open_call())
         return True

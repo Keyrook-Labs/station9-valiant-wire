@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import type { Clue } from '../types';
 
 /** Chart feature plotted for each clue id the server can unlock. */
@@ -114,12 +114,27 @@ function Layer({ id, lit, children }: { id: string; lit: Set<string>; children: 
   return <g className={`plot${lit.has(id) ? ' lit' : ''}`} data-plot={id}>{children}</g>;
 }
 
-function CalloutMark({ callout }: { callout: Callout }) {
+/** A plotted callout is a button: it picks its clue on the case ledger. */
+function CalloutMark({ callout, id, picked, onPick }: {
+  callout: Callout; id: string; picked: boolean; onPick?: (id: string) => void;
+}) {
   const [px, py] = callout.pin;
   const [lx, ly] = callout.label;
   const [ex, ey] = leaderEnd(callout);
+  const press = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    onPick?.(id);
+  };
   return (
-    <g className={`callout${callout.alarm ? ' alarm' : ''}`}>
+    <g
+      className={`callout${callout.alarm ? ' alarm' : ''}`}
+      {...(onPick && {
+        role: 'button', tabIndex: 0, 'data-pin': id, 'aria-current': picked || undefined,
+        'aria-label': `Clue ${callout.n}: ${CHART_PLOTS[id]}`, onClick: () => onPick(id), onKeyDown: press,
+      })}
+    >
+      {onPick && <circle cx={px} cy={py} r="7" className="pin-hit" />}
       <line x1={px} y1={py} x2={ex} y2={ey} className="leader" />
       <g transform={`translate(${px} ${py})`}>
         <g className="pin-mark">
@@ -136,7 +151,28 @@ function CalloutMark({ callout }: { callout: Callout }) {
   );
 }
 
-export function NauticalChart({ clues, active = false }: { clues: Clue[]; active?: boolean }) {
+/** Brass highlighter over the picked clue's label and a pulse on its pin, drawn above every callout. */
+function PinFocus({ callout }: { callout: Callout }) {
+  const [px, py] = callout.pin;
+  const box = labelBox(callout);
+  return (
+    <g className="pin-focus" aria-hidden="true">
+      <rect x={box.x0 - 1.5} y={box.y0 - 1.5} width={box.x1 - box.x0 + 3} height={box.y1 - box.y0 + 2.5}
+        rx="1" className="label-ink" />
+      <circle cx={px} cy={py} r="6" className="pin-pulse" />
+      <circle cx={px} cy={py} r="6" className="pin-ring" />
+    </g>
+  );
+}
+
+export function NauticalChart({ clues, active = false, selected = null, take = 0, onPick }: {
+  clues: Clue[];
+  active?: boolean;
+  selected?: string | null;
+  /** Changes on every pick, so the pulse restarts. */
+  take?: number;
+  onPick?: (id: string) => void;
+}) {
   const lit = new Set(plotted(clues.filter((clue) => clue.unlocked).map((clue) => clue.id)));
   const total = clues.length || Object.keys(CHART_PLOTS).length;
   const [sx, sy] = STATION;
@@ -149,7 +185,8 @@ export function NauticalChart({ clues, active = false }: { clues: Clue[]; active
         <h2>Sector chart</h2>
         <span className="mono">{lit.size}/{total} plotted</span>
       </div>
-      <svg viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} preserveAspectRatio="xMidYMid meet" role="img"
+      <svg viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} preserveAspectRatio="xMidYMid meet"
+        role={onPick && lit.size ? 'group' : 'img'}
         aria-label={lit.size ? `Plotted: ${[...lit].map((id) => CHART_PLOTS[id]).join('; ')}` : 'No findings plotted yet'}>
         <rect width={CHART_WIDTH} height={CHART_HEIGHT} className="sea" />
         <g className="graticule">
@@ -221,8 +258,11 @@ export function NauticalChart({ clues, active = false }: { clues: Clue[]; active
         <text x={sx + 7} y={sy + 2} className="place">Station 9</text>
 
         {Object.entries(CALLOUTS).map(([id, callout]) => (
-          <Layer key={id} id={id} lit={lit}><CalloutMark callout={callout} /></Layer>
+          <Layer key={id} id={id} lit={lit}>
+            <CalloutMark id={id} callout={callout} picked={selected === id} onPick={lit.has(id) ? onPick : undefined} />
+          </Layer>
         ))}
+        {selected && lit.has(selected) && <PinFocus key={`${selected}-${take}`} callout={CALLOUTS[selected]} />}
 
         <g className="rose" transform="translate(222 268)">
           <circle r="15" />

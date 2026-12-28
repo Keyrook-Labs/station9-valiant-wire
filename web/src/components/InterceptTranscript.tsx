@@ -1,7 +1,18 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Language, TranscriptTurn } from '../types';
 import type { LiveTurn } from '../useStation';
 import { EXTENSIONS } from './SwitchboardPanel';
+
+/** How long the brass ink stays on a recalled entry. Matches the `brass-ink` animation. */
+export const RECALL_MS = 2600;
+
+/** An entry to bring into view and ink, such as the one that revealed a picked clue. */
+export interface Recall {
+  turnId: number;
+  /** Changes on every pick, so the same entry can be recalled twice. */
+  take: number;
+  label: string;
+}
 
 /** Teleprinter time stamp in UTC, as Station 9 logs it. */
 export function utcStamp(seconds: number): string {
@@ -14,22 +25,31 @@ export function isUnsaved(live: LiveTurn, turns: TranscriptTurn[]): boolean {
   return !last || last.role !== 'assistant' || last.text + (last.interrupted_tail ?? '') !== live.text;
 }
 
+/** Scroll position that centers `entry` in `box`, or tops it when it is taller than the box. */
+function centeredTop(box: HTMLElement, entry: HTMLElement): number {
+  const offset = entry.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  return offset - Math.max(0, box.clientHeight - entry.offsetHeight) / 2;
+}
+
 function LanguageTag({ language }: { language: Language }) {
   return language === 'fr-FR'
     ? <span className="freq-tag" title="Frequency shift to French">FR-FR</span>
     : <span className="lang-plain">EN-US</span>;
 }
 
-function Turn({ turn, index }: { turn: TranscriptTurn; index: number }) {
+function Turn({ turn, index, recall }: { turn: TranscriptTurn; index: number; recall: Recall | null }) {
   const speaker = turn.role === 'user' ? 'STATION 9 CALLER' : EXTENSIONS[Number(turn.extension)].name.toUpperCase();
+  const marks = `${turn.interrupted_tail ? ' cut' : ''}${recall ? ' recalled' : ''}`;
   return (
-    <li className={`turn ${turn.role}${turn.interrupted_tail ? ' cut' : ''}`}>
+    <li className={`turn ${turn.role}${marks}`} data-turn={turn.id}>
+      {recall && <i key={recall.take} className="brass-ink" aria-hidden="true" />}
       <header>
         <span className="serial">{String(index + 1).padStart(3, '0')}</span>
         <time>{utcStamp(turn.created_at)}</time>
         <strong>{speaker}</strong>
         <span>EXT {turn.extension}</span>
         <LanguageTag language={turn.language} />
+        {recall && <span className="exhibit">{recall.label}</span>}
         {turn.latency_ms !== null && <span className="ttft">TTFT {turn.latency_ms} ms</span>}
       </header>
       <p lang={turn.language}>
@@ -45,26 +65,49 @@ function Turn({ turn, index }: { turn: TranscriptTurn; index: number }) {
   );
 }
 
-export function InterceptTranscript({ turns, live, aside, focusCut = false }: {
+export function InterceptTranscript({ turns, live, aside, focusCut = false, recall = null }: {
   turns: TranscriptTurn[];
   live: LiveTurn | null;
   /** Extra hardware shown in the panel head, such as the guided replay rail. */
   aside?: ReactNode;
   /** Centers the most recent rolled-back turn instead of following the newest line. */
   focusCut?: boolean;
+  recall?: Recall | null;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const streaming = live && isUnsaved(live, turns) ? live : null;
+  // Follow the wire when its text changes, not on every status refresh, so a recalled entry stays put.
+  const wire = turns.map((turn) => `${turn.id}:${turn.text.length}`).join();
+  const [inked, setInked] = useState<Recall | null>(null);
+  const holding = useRef(false);
 
   useEffect(() => {
     const element = list.current;
-    if (!element) return;
+    if (!element || holding.current) return;
     const cut = focusCut ? [...element.querySelectorAll<HTMLElement>('.turn.cut')].at(-1) : undefined;
-    if (cut) {
-      const offset = cut.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
-      element.scrollTop = offset - (element.clientHeight - cut.offsetHeight) / 2;
-    } else element.scrollTop = element.scrollHeight;
-  }, [turns, streaming?.text, focusCut]);
+    element.scrollTop = cut ? centeredTop(element, cut) : element.scrollHeight;
+  }, [wire, streaming?.text, focusCut]);
+
+  useEffect(() => {
+    const element = list.current;
+    const entry = recall && element?.querySelector<HTMLElement>(`[data-turn="${recall.turnId}"]`);
+    if (!element || !entry) {
+      setInked(null);
+      return;
+    }
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    element.scrollTo({ top: centeredTop(element, entry), behavior: still ? 'auto' : 'smooth' });
+    setInked(recall);
+    holding.current = true;
+    const timer = setTimeout(() => {
+      holding.current = false;
+      setInked(null);
+    }, RECALL_MS);
+    return () => {
+      clearTimeout(timer);
+      holding.current = false;
+    };
+  }, [recall?.turnId, recall?.take]);
 
   return (
     <section className="transcript" aria-label="Intercept log">
@@ -82,7 +125,9 @@ export function InterceptTranscript({ turns, live, aside, focusCut = false }: {
             <p className="empty">No traffic on this line yet. Pick up the handset to open the Valiant file.</p>
           )}
           <ol>
-            {turns.map((turn, index) => <Turn key={turn.id} turn={turn} index={index} />)}
+            {turns.map((turn, index) => (
+              <Turn key={turn.id} turn={turn} index={index} recall={inked?.turnId === turn.id ? inked : null} />
+            ))}
             {streaming && (
               <li className="turn assistant streaming">
                 <header>

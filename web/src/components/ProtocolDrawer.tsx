@@ -1,20 +1,73 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { relayTelemetry, type RelayTelemetry, type Signature } from '../telemetry';
 import type { Station } from '../useStation';
 
-function Sheet({ title, className, onClose, children }: {
-  title: string; className: string; onClose: () => void; children: ReactNode;
+/** Frames drawn in the raw list. Telemetry reads every frame the console holds. */
+const FRAMES_SHOWN = 300;
+
+function Sheet({ title, className, onClose, masthead, badge, children }: {
+  title: string; className: string; onClose: () => void; masthead?: ReactNode; badge?: ReactNode; children: ReactNode;
 }) {
   return (
     <div className="overlay" onClick={(event) => event.target === event.currentTarget && onClose()}>
       <div className={className} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="panel-head">
-          <h2>{title}</h2>
-          <button type="button" className="icon" onClick={onClose} aria-label="Close" autoFocus><X size={18} /></button>
-        </div>
+        <header>
+          <div className="panel-head">
+            <h2>{title}</h2>
+            {badge}
+            <button type="button" className="icon" onClick={onClose} aria-label="Close" autoFocus><X size={18} /></button>
+          </div>
+          {masthead}
+        </header>
         {children}
       </div>
     </div>
+  );
+}
+
+const SIGNATURES: Record<NonNullable<Signature> | 'unknown', { label: string; detail: string }> = {
+  verified: { label: 'HMAC verified', detail: "Twilio's HMAC-SHA1 X-Twilio-Signature matched on this call's WebSocket." },
+  simulator: { label: 'HMAC off · simulator', detail: 'No Twilio signature on this call. The browser simulator is admitted by origin.' },
+  unknown: { label: 'HMAC · no call in view', detail: 'The signature check is read from the call setup frame.' },
+};
+
+function HmacBadge({ signature }: { signature: Signature }) {
+  const state = signature ?? 'unknown';
+  return (
+    <span className={`hmac ${state}`} role="status" title={SIGNATURES[state].detail}>
+      <i aria-hidden="true" />{SIGNATURES[state].label}
+    </span>
+  );
+}
+
+function Telemetry({ readings, provider }: { readings: RelayTelemetry; provider: string }) {
+  const ms = (value: number | null) => (value === null ? '—' : `${value} ms`);
+  const { lastSwitch, dtmfKeys } = readings;
+  return (
+    <section className="telemetry" aria-label="Live ConversationRelay telemetry">
+      <dl>
+        <div><dt>Last TTFT</dt><dd>{ms(readings.lastTtftMs)}<small>to first token</small></dd></div>
+        <div>
+          <dt>Avg TTFT</dt>
+          <dd>
+            {ms(readings.averageTtftMs)}
+            <small>{readings.ttftSamples} timed {readings.ttftSamples === 1 ? 'reply' : 'replies'}</small>
+          </dd>
+        </div>
+        <div><dt>Barge-in rollbacks</dt><dd>{readings.rollbacks}<small>{readings.rolledBackChars} chars cut</small></dd></div>
+        <div>
+          <dt>Language switches</dt>
+          <dd>{readings.languageSwitches}<small>{lastSwitch ? `last ${lastSwitch.from} → ${lastSwitch.to}` : 'en-US so far'}</small></dd>
+        </div>
+        <div className="keys">
+          <dt>DTMF keys · {dtmfKeys.length}</dt>
+          <dd>{dtmfKeys.slice(-16).split('').join(' ') || '—'}</dd>
+        </div>
+        <div><dt>Dialogue</dt><dd>{provider}</dd></div>
+      </dl>
+      <p className="mono">Computed live from {readings.frames} relay frames and the replies they carried.</p>
+    </section>
   );
 }
 
@@ -23,7 +76,7 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
   const [key, setKey] = useState('');
   const { snapshot, events, health, operator } = station;
   const shown = events.filter((event) => !(hideTokens && event.frame_type === 'text')).reverse();
-  const ms = (value: number | null | undefined) => (value == null ? 'none yet' : `${value} ms`);
+  const readings = relayTelemetry(events, snapshot?.transcripts ?? []);
 
   const follow = (event: FormEvent) => {
     event.preventDefault();
@@ -32,22 +85,9 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
   };
 
   return (
-    <Sheet title="Protocol Inspector" className="drawer" onClose={onClose}>
-      <dl className="stats">
-        <div><dt>Last TTFT</dt><dd className="mono">{ms(snapshot?.latency.lastTtftMs)}</dd></div>
-        <div><dt>Average TTFT</dt><dd className="mono">{ms(snapshot?.latency.averageTtftMs)}</dd></div>
-        <div><dt>Samples</dt><dd className="mono">{snapshot?.latency.samples ?? 0}</dd></div>
-        <div><dt>Interrupt rollbacks</dt><dd className="mono">{snapshot?.state.interruptionCount ?? 0}</dd></div>
-        <div>
-          <dt>HMAC security</dt>
-          <dd>
-            {!health ? 'Unknown' : health.twilioConfigured
-              ? 'HMAC-SHA1 Twilio signatures; local simulator admitted by origin'
-              : 'Twilio not configured; local simulator admitted by origin'}
-          </dd>
-        </div>
-        <div><dt>Dialogue provider</dt><dd>{health?.llmProvider ?? 'Unknown'}</dd></div>
-      </dl>
+    <Sheet title="Protocol Inspector" className="drawer" onClose={onClose}
+      badge={<HmacBadge signature={readings.signature} />}
+      masthead={<Telemetry readings={readings} provider={health?.llmProvider ?? 'Unknown'} />}>
       <form className="operator" onSubmit={follow}>
         <label htmlFor="console-key">Watch Twilio calls (operator console key)</label>
         <input id="console-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
@@ -60,7 +100,7 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
       </label>
       <ol className="frames">
         {shown.length === 0 && <li className="empty">No frames recorded.</li>}
-        {shown.map((event) => (
+        {shown.slice(0, FRAMES_SHOWN).map((event) => (
           <li key={event.id} className={event.frame_type === 'interrupt' ? 'alarm' : ''}>
             <header>
               <strong>{event.direction === 'inbound' ? 'Caller → server' : 'Server → caller'}</strong>
@@ -70,6 +110,9 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
             <pre>{JSON.stringify(event.payload)}</pre>
           </li>
         ))}
+        {shown.length > FRAMES_SHOWN && (
+          <li className="empty">The newest {FRAMES_SHOWN} of {shown.length} frames are listed.</li>
+        )}
       </ol>
     </Sheet>
   );

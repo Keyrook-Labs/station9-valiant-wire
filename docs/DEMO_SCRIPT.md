@@ -81,7 +81,7 @@ The chart shows 6/7 here because this route skips the Bergen manifest.
 | 2:00 | Answer. Header shows **Call #2** | **Keep:** "Welcome back to Station Nine. Tape Four is open. We know who diverted the Valiant." |
 | 2:08 | Open **Protocol Inspector**, tick **Hide text token frames** | VO: "A new call. Same phone, same case, from SQLite. We store a salted hash, not the number." |
 | 2:12 | Scroll slowly, pausing on `setup`, `play`, `dtmf`, `language`, `interrupt` | VO: "These are the real ConversationRelay frames: setup, language switch, interrupt, keypad, audio cue." |
-| 2:20 | Point at **Last TTFT** and **Average TTFT** | VO: read the number on screen, as "server time to first token". |
+| 2:20 | Point at **HMAC verified**, **Last TTFT** and **Avg TTFT** | VO: read the number on screen, as "server time to first token". |
 
 The newest frames are at the top. The `setup` frame to show is the one from this second call. Check the other frames are still listed in your dry run.
 

@@ -47,6 +47,8 @@ Phone and WebRTC audio never passes through the console browser, so the tape dec
 
 Inbound frames do not move the deck. A browser simulator call drives the deck from its own audio instead.
 
+The Protocol Inspector's telemetry reads the same feed (`web/src/telemetry.ts`). The server stamps each logged `setup` frame with `signatureVerified`, the result of the WebSocket HMAC check, and a console snapshot carries the latest 100 frames plus the latest 200 non-`text` frames, so call setup, keys and language switches survive a long token stream. Time to first token and rolled-back text come from the saved replies.
+
 ## 4. Data & Security Boundaries
 
 - **Privacy-preserving persistence (`server/db.py`):** SQLite in WAL mode stores caller progression keyed only by salted SHA-256 hashes — raw E.164 numbers are never persisted in plaintext, and numbers in transcripts/protocol logs are redacted.

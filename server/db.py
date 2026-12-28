@@ -154,10 +154,15 @@ class Database:
             turns = [dict(row) for row in reversed(conn.execute("""
                 SELECT * FROM transcripts WHERE caller_hash=? ORDER BY id DESC LIMIT 100
             """, (caller_hash,)).fetchall())]
-            events = [dict(row) for row in reversed(conn.execute("""
+            # Text tokens would push setup, keys and language frames out of a plain "latest 100",
+            # so the latest control frames are kept too. The inspector's telemetry reads them.
+            events = [dict(row) for row in conn.execute("""
                 SELECT id, direction, frame_type, payload_json, created_at FROM protocol_events
-                WHERE caller_hash=? ORDER BY id DESC LIMIT 100
-            """, (caller_hash,)).fetchall())]
+                WHERE id IN (SELECT id FROM protocol_events WHERE caller_hash=? ORDER BY id DESC LIMIT 100)
+                   OR id IN (SELECT id FROM protocol_events WHERE caller_hash=? AND frame_type != 'text'
+                             ORDER BY id DESC LIMIT 200)
+                ORDER BY id
+            """, (caller_hash, caller_hash)).fetchall()]
         for event in events:
             event["payload"] = json.loads(event.pop("payload_json"))
         return state, turns, events

@@ -6,15 +6,15 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-84%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.2.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-100%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.3.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
 
-| Standby: the switchboard before the first call | Solved: the `?demo=1` guided replay at 7/7 clues |
+| Standby: the switchboard before the first call | Solved: the `?demo=1` guided replay at 7/7 clues, with the French cable picked |
 | --- | --- |
-| ![Station 9 console on standby: patch bay, reel-to-reel deck, blank teleprinter paper and an empty Admiralty chart](docs/screenshot-standby.png) | ![Station 9 console after the guided replay: French intercepts, Viktor's alibi struck through and stamped ROLLED BACK, all seven clues pinned on the chart, Nixie tubes reading 7419 OPEN](docs/screenshot-solved.png) |
+| ![Station 9 console on standby: patch bay, reel-to-reel deck, blank teleprinter paper and an empty Admiralty chart](docs/screenshot-standby.png) | ![Station 9 console after the guided replay: clue 03 highlighted in the case ledger, its Beacon 74 pin ringed in brass on the chart, the French cable inked on the wire intercept as Exhibit 03, Nixie tubes reading 7419 OPEN](docs/screenshot-solved.png) |
 
 Both captures are 1280×800 from the mock-provider simulator (`LLM_PROVIDER=mock`), with no keys configured.
 
@@ -36,6 +36,12 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 4. **Companion 1987 Intercept Console & Zero-Friction Testing:**
    - **PSTN Phone Call / Twilio Voice JS SDK:** Dial the live Twilio number or press **Via Twilio** for a WebRTC call (`@twilio/voice-sdk`). While the console follows a live call, the tape deck tracks it from the relay frames on `/ws/console`: the deck rings on the `ring.wav` cue, the reels run while Twilio voices the streamed `text` tokens (timed from the reply length at 15 characters a second, plus 1.2 s), and every `rollback` jolts the reels backwards for 0.35 s with the VU needle pegged in the red.
    - **Built-in ConversationRelay Browser Simulator:** Speaks the exact same `/ws/relay` JSON frame protocol (`setup`, `prompt`, `dtmf`, `interrupt`, `text`, `play`, `language`) with real ITU-T Web Audio DTMF tones, procedural `.wav` cues, a reel-to-reel tape deck with VU meter, and a real-time Protocol Inspector drawer — works immediately even with zero paid API keys (`LLM_PROVIDER=mock`).
+
+### What the console adds in v1.3
+
+- **Evidence cross-links.** Click a recovered clue in the case ledger: its numbered pin pulses on the chart, and the wire intercept scrolls to the line that revealed it and inks it in brass. Clicking a pin on the chart does the same. `Esc` clears the selection.
+- **Timeline conflict strip.** The **CONTRADICTION** stamp opens a slip comparing Moreau's 21:22 terminal wipe with Viktor's "Pier 2 until 21:30". An account you have not recovered yet shows as *not yet on file*.
+- **Relay telemetry in the Protocol Inspector.** Last and average time to first token, barge-in rollbacks with the characters cut, language switches, DTMF keys, and a signature badge: **HMAC verified** for a Twilio call whose WebSocket signature checked out, **HMAC off · simulator** for the browser.
 
 ### What the console adds in v1.2
 
@@ -103,10 +109,10 @@ Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook,
 ## Running Tests
 
 ```bash
-# Backend: 46 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script)
+# Backend: 48 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns)
 .venv/bin/pytest -v
 
-# Frontend: TypeScript strict check + 38 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, foley gating, chart callout collisions, guided replay)
+# Frontend: TypeScript strict check + 52 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry)
 cd web && npm run typecheck && npm test
 ```
 

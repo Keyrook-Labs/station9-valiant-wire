@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useReducer, useState } from 'react';
 import { DemoStrip } from './components/DemoStrip';
 import { EvidenceBoard } from './components/EvidenceBoard';
-import { InterceptTranscript } from './components/InterceptTranscript';
+import { InterceptTranscript, type Recall } from './components/InterceptTranscript';
 import { NauticalChart } from './components/NauticalChart';
 import { OutboundModal, ProtocolDrawer } from './components/ProtocolDrawer';
 import { SwitchboardPanel } from './components/SwitchboardPanel';
 import { isDemo, useDemo } from './demo';
+import { NO_INVESTIGATION, clueTurnIndex, investigate } from './investigation';
 import { useStation, type Station } from './useStation';
 
 const DEMO = isDemo(location.search);
@@ -72,11 +73,26 @@ export default function App() {
   const station = useStation({ demo: DEMO });
   const demo = useDemo(station, DEMO);
   const [panel, setPanel] = useState<'none' | 'protocol' | 'outbound'>('none');
-  const { dial } = station;
+  const [investigation, dispatch] = useReducer(investigate, NO_INVESTIGATION);
+  const { dial, snapshot } = station;
+
+  const turns = snapshot?.transcripts ?? [];
+  const clues = snapshot?.clues ?? [];
+  const picked = clues.find((clue) => clue.unlocked && clue.id === investigation.clue);
+  const revealed = picked && turns[clueTurnIndex(picked, turns)];
+  // Exhibits carry the clue's ledger number.
+  const recall: Recall | null = revealed ? {
+    turnId: revealed.id, take: investigation.take, label: `EXHIBIT ${String(clues.indexOf(picked) + 1).padStart(2, '0')}`,
+  } : null;
+  const pick = useCallback((clue: string) => dispatch({ type: 'pick', clue }), []);
+
+  useEffect(() => {
+    dispatch(snapshot ? { type: 'sync', state: snapshot.state } : { type: 'close' });
+  }, [snapshot]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') return setPanel('none');
+      if (event.key === 'Escape') return panel === 'none' ? dispatch({ type: 'close' }) : setPanel('none');
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || panel !== 'none') return;
       const target = event.target as HTMLElement;
       if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -104,17 +120,27 @@ export default function App() {
         <SwitchboardPanel station={station} />
         <div className="records">
           <InterceptTranscript
-            turns={station.snapshot?.transcripts ?? []}
+            turns={turns}
             live={station.live}
             aside={DEMO ? <DemoStrip step={demo.step} status={demo.status} /> : null}
             focusCut={demo.status === 'solved'}
+            recall={recall}
           />
           <div className="desk">
             <NauticalChart
-              clues={station.snapshot?.clues ?? []}
-              active={station.phase !== 'idle' || station.snapshot?.active === true}
+              clues={clues}
+              active={station.phase !== 'idle' || snapshot?.active === true}
+              selected={picked?.id ?? null}
+              take={investigation.take}
+              onPick={pick}
             />
-            <EvidenceBoard snapshot={station.snapshot} />
+            <EvidenceBoard
+              snapshot={snapshot}
+              selected={picked?.id ?? null}
+              onPick={pick}
+              conflictOpen={investigation.conflictOpen}
+              onToggleConflict={() => dispatch({ type: 'toggleConflict' })}
+            />
           </div>
         </div>
       </main>

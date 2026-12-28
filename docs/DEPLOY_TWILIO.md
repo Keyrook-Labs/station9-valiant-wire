@@ -168,7 +168,7 @@ Known exposure on a public host:
 ## 8. Run a live PSTN test
 
 1. Open `https://<host>/`, then **Protocol Inspector**. Enter `CONSOLE_API_KEY` under **Watch Twilio calls** and press **Follow**. Close the drawer. The console follows any live call, so do this before publishing the number.
-2. Call your number. Expect a ring cue, then Maren's introduction, with the header showing **On call** and the tape reels turning while she speaks.
+2. Call your number. Expect a ring cue, then Maren's introduction, with the header showing **On call** and the tape reels turning while she speaks. **Protocol Inspector** should read **HMAC verified**.
 3. Work through the case. **Wait for each line to finish before pressing a key**, except in step 6.
 4. Ask "What happened during the radar blackout?" You should hear twenty-one fourteen.
 5. Press `1`. Say "Bonjour, read me the coastguard cable." The reply should be in French with code 74. Then say "En anglais. Qui a effacé la bande quatre ?" for the English answer with 21:22.

@@ -5,6 +5,7 @@ import {
 import {
   ConsoleLiveClient, RelayClient, TokenAssembler, api, connectSoftphone, getSessionId, type Softphone,
 } from './relayClient';
+import { FRAMES_KEPT } from './telemetry';
 import type {
   ConsoleMessage, DtmfKey, Extension, Health, Language, ProtocolEvent, RelayServerFrame, Snapshot,
 } from './types';
@@ -125,7 +126,7 @@ export function demoSessionId(): string {
 function mergeEvents(current: ProtocolEvent[], incoming: ProtocolEvent[]): ProtocolEvent[] {
   const byId = new Map(current.map((event) => [event.id, event]));
   for (const event of incoming) byId.set(event.id, event);
-  return [...byId.values()].sort((a, b) => a.id - b.id).slice(-300);
+  return [...byId.values()].sort((a, b) => a.id - b.id).slice(-FRAMES_KEPT);
 }
 
 export function useStation({ demo = false }: { demo?: boolean } = {}) {
