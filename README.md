@@ -1,18 +1,20 @@
-# SWITCHBOARD 9
+# Station 9: Valiant Wire
 
-**Station 9 — The Vanishing of MV Valiant (November 1987)**
-*An interactive multi-character maritime mystery playable over a live phone call, powered by Twilio ConversationRelay, DTMF extension patching, bilingual mid-call switching, and exact barge-in memory rollback.*
+*A 1987 North Sea Maritime Mystery over Twilio ConversationRelay*
+
+You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant is missing. Four extensions, one live phone call: patch between witnesses with DTMF, follow a radio archivist into French mid-call, cut the suspect off mid-sentence, and open the tape vault. Barge-ins roll the conversation history back to exactly what you heard.
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-68%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Tests](https://img.shields.io/badge/Tests-74%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.1.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 ---
 
-## Why Switchboard 9?
+## Why Valiant Wire?
 
-Most phone NPCs are a single chatbot pretending to answer a phone. **Switchboard 9** turns the telephone itself — keypad tones, switchboard patch clicks, bilingual coastal radio cables, and mid-sentence interruptions — into the core gameplay:
+Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: Valiant Wire** turns the telephone itself — keypad tones, switchboard patch clicks, bilingual coastal radio cables, and mid-sentence interruptions — into the core gameplay:
 
 1. **Four Live Switchboard Extensions over One Phone Call (DTMF Routing):**
    - **Ext `0` — Maren Solberg** *(Night Switchboard Operator)*: Guards the radar logbook gap (`21:14`) and the unlisted 4-ton Bergen crate.
@@ -20,18 +22,18 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Switchboard
    - **Ext `2` — Viktor Lind** *(Harbor Chief Engineer)*: Fast-talking suspect claiming he was at Pier 2 until `21:30`. Cut him off mid-sentence (**barge-in**) or confront him with `21:22` to catch his timeline contradiction (`viktor_timeline`) and extract the backup reel digits (`19`).
    - **Ext `3` — Automated Tape Vault**: Punch the combined 4-digit PIN **`7419`** directly on your phone keypad (`*` clears, `#` submits) to unlock Tape 4 and solve the disappearance of *MV Valiant*.
 2. **Exact Barge-In Rollback (`utteranceUntilInterrupt`):**
-   - When a caller cuts off an NPC mid-sentence, Switchboard 9 immediately cancels the in-flight LLM stream, rolls back both in-memory conversation history and SQLite transcripts strictly to Twilio's `utteranceUntilInterrupt` prefix, logs the unspoken remainder (`interrupted_tail`), and displays the exact cut-off in the live Intercept Console — so characters never hallucinate having said words the caller never heard.
+   - When a caller cuts off an NPC mid-sentence, the server immediately cancels the in-flight LLM stream, rolls back both in-memory conversation history and SQLite transcripts strictly to Twilio's `utteranceUntilInterrupt` prefix, logs the unspoken remainder (`interrupted_tail`), and displays the exact cut-off in the live Intercept Console — so characters never hallucinate having said words the caller never heard.
 3. **Cross-Call Persistent Memory:**
    - Caller state (`callCount`, unlocked clues, trust/suspicion, contradictions, previous call summary) persists in SQLite WAL keyed by a salted SHA-256 hash of the caller's E.164 phone number (never storing plaintext phone numbers). Hang up and call back: Maren remembers exactly where you left off.
 4. **Companion 1987 Intercept Console & Zero-Friction Testing:**
-   - **PSTN Phone Call / Twilio Voice JS SDK:** Dial the live Twilio number or click **Call through Twilio** via WebRTC (`@twilio/voice-sdk`).
-   - **Built-in ConversationRelay Browser Simulator:** Speaks the exact same `/ws/relay` JSON frame protocol (`setup`, `prompt`, `dtmf`, `interrupt`, `text`, `play`, `language`) with real ITU-T Web Audio DTMF tones, procedural `.wav` cues, live oscilloscope, and a real-time Protocol Inspector drawer — works immediately even with zero paid API keys (`LLM_PROVIDER=mock`).
+   - **PSTN Phone Call / Twilio Voice JS SDK:** Dial the live Twilio number or press **Via Twilio** for a WebRTC call (`@twilio/voice-sdk`). While the console follows a live call, the tape deck tracks it from the relay frames on `/ws/console`: the deck rings on the `ring.wav` cue, the reels run while Twilio voices the streamed `text` tokens (timed from the reply length at 15 characters a second, plus 1.2 s), and every `rollback` jolts the reels backwards for 0.35 s with the VU needle pegged in the red.
+   - **Built-in ConversationRelay Browser Simulator:** Speaks the exact same `/ws/relay` JSON frame protocol (`setup`, `prompt`, `dtmf`, `interrupt`, `text`, `play`, `language`) with real ITU-T Web Audio DTMF tones, procedural `.wav` cues, a reel-to-reel tape deck with VU meter, and a real-time Protocol Inspector drawer — works immediately even with zero paid API keys (`LLM_PROVIDER=mock`).
 
 ---
 
 ## Architecture
 
-![Switchboard 9 Architecture](docs/architecture.svg)
+![Station 9: Valiant Wire architecture](docs/architecture.svg)
 
 Full protocol walkthrough, Twilio security hardening (`X-Twilio-Signature` HMAC-SHA1 on both HTTP webhooks and WebSocket handshakes, per-IP & per-destination outbound rate limiting), and state-machine details are documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
@@ -56,7 +58,7 @@ LLM_PROVIDER=mock .venv/bin/uvicorn server.app:app --host 127.0.0.1 --port 8091
    ```
    https://<your-public-domain>/twiml/voice
    ```
-3. *(Optional WebRTC browser calling)* Add `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, and `TWILIO_TWIML_APP_SID` pointing to `/twiml/voice` to enable **Call through Twilio** in the console header.
+3. *(Optional WebRTC browser calling)* Add `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, and `TWILIO_TWIML_APP_SID` pointing to `/twiml/voice` to enable the **Via Twilio** button on the console handset.
 4. Start the server (single ASGI worker so in-process `/ws/console` live fan-out stays synchronized):
    ```bash
    .venv/bin/uvicorn server.app:app --host 127.0.0.1 --port 8091 --workers 1
@@ -78,7 +80,7 @@ Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook,
 # Backend: 45 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud)
 .venv/bin/pytest -v
 
-# Frontend: TypeScript strict check + 23 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, nautical chart)
+# Frontend: TypeScript strict check + 29 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, nautical chart)
 cd web && npm run typecheck && npm test
 ```
 

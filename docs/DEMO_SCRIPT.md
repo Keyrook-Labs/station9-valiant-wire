@@ -1,4 +1,6 @@
-# Switchboard 9 — 2:40 demo video script
+# Station 9: Valiant Wire · 2:40 demo video script
+
+*A 1987 North Sea Maritime Mystery over Twilio ConversationRelay*
 
 Hard limit: under 3 minutes. Target **2:40**, never above 2:45.
 Rule for the edit: a live call is working within the first 10–15 seconds. Cut setup, loading and dead air.
@@ -16,9 +18,13 @@ Rule for the edit: a live call is working within the first 10–15 seconds. Cut 
 
 ### What moves on screen during a phone call
 
-The patch cord, transcript, status lamp, clues, chart, vault tubes and seals follow a PSTN call. The **tape reels and VU meter stay still**, and the reverse-jolt does not fire: those are driven by browser audio.
+Everything follows a PSTN call once **Follow** is on: patch cord, transcript, status lamp, clues, chart, vault tubes, seals and the tape deck. The deck reads the relay frames the server sends to Twilio:
 
-**If you want reels and VU in the opening:** record the first 15 seconds as a separate call with the **Via Twilio** button (a real Twilio call from the browser), with Follow still on. The reels spin and the needle moves while it is connected. Cut to the phone call at 0:15. Do not caption it as the same call. The jolt appears only with the simulator's **CUT IN** button, so leave it out of the live demo.
+- The ring cue puts the deck in its ringing pattern for about 1.4 s.
+- The reels spin and the VU needle moves while Twilio voices a reply. The run time is estimated from the reply length (15 characters a second, plus 1.2 s), because tokens arrive faster than Twilio speaks them.
+- When you talk over a character, the server's rollback jolts the reels backwards for 0.35 s, pegs the VU needle in the red, lights the peak lamp, and the caption reads **Cut in, tail rolled back**.
+
+The deck follows the frames, not the audio itself, so the reels can stop a moment before or after Twilio's voice, depending on the voice's pace. Keep the deck in frame during Viktor's cut-in; it is the clearest shot of the interruption.
 
 ## Script
 
@@ -28,7 +34,7 @@ VO is your voiceover. Keep it quiet or absent while characters speak.
 
 | Screen | Audio |
 |---|---|
-| Open on the phone already ringing through. Answer. Console status **On call**, **Call #1**, jewel on EXT 0, Maren's line printing in the intercept log. | Ring cue, then Maren. **Keep:** "Station Nine, North Sea maritime watch. November, nineteen eighty-seven… MV Valiant is missing." |
+| Open on the phone already ringing through. Answer. Console status **On call**, **Call #1**, jewel on EXT 0, reels turning, Maren's line printing in the intercept log. | Ring cue, then Maren. **Keep:** "Station Nine, North Sea maritime watch. November, nineteen eighty-seven… MV Valiant is missing." |
 
 Caption: `LIVE PHONE CALL · Twilio ConversationRelay`
 
@@ -48,7 +54,7 @@ VO at 0:40: "Seventy-four. Remember it."
 | Time | Action on camera | Say on the call | Keep |
 |---|---|---|---|
 | 0:45 | **Press `2`.** Cord swings to VIKTOR | — | "I was at Pier Two until twenty-one thirty, checking the winch relays, and—" |
-| 0:54 | Talk over him | "You're lying! Tape Four was wiped at twenty-one twenty-two." | Audio stops mid-sentence |
+| 0:54 | Talk over him | "You're lying! Tape Four was wiped at twenty-one twenty-two." | Audio stops mid-sentence. Reels jolt back, VU needle pegs red |
 | 1:00 | Zoom on intercept log | — | Red strikethrough and **ROLLED BACK** |
 | 1:05 | Let him answer. If silent, ask "What was that?" | | "You cut me off. Let me finish… The backup reel ends in one nine." |
 | 1:17 | Zoom on case ledger | — | **CONTRADICTION** `viktor_timeline`, chart label `REEL ··19` |
@@ -86,7 +92,7 @@ Do not show the console key or your phone number. Blur the `sessionId` if you wi
 | Screen | VO |
 |---|---|
 | `docs/architecture.svg`, full frame | "One FastAPI process. Twilio ConversationRelay handles speech both ways over a signed WebSocket. The server owns the story, the model only voices it, and SQLite keeps the case." |
-| End card: phone number, repo URL, `Track 2 · The Voice-First NPC` | "Station Nine is on the line. Call it." |
+| End card: **Station 9: Valiant Wire**, phone number, repo URL, `Track 2 · The Voice-First NPC` | "Station Nine is on the line. Call it." |
 
 ## Pre-upload check
 

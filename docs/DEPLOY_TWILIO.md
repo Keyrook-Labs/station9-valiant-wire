@@ -1,4 +1,6 @@
-# Deploy Switchboard 9 for live Twilio calls
+# Deploy Station 9: Valiant Wire for live Twilio calls
+
+*A 1987 North Sea Maritime Mystery over Twilio ConversationRelay.* Internal names stay `switchboard9` (app, volume, `SWITCHBOARD_DB_PATH`), so existing deployments keep working.
 
 The path: Twilio upgrade and promo code → US number → HTTPS host → Voice webhook → TwiML App → security checks → live call.
 
@@ -166,17 +168,17 @@ Known exposure on a public host:
 ## 8. Run a live PSTN test
 
 1. Open `https://<host>/`, then **Protocol Inspector**. Enter `CONSOLE_API_KEY` under **Watch Twilio calls** and press **Follow**. Close the drawer. The console follows any live call, so do this before publishing the number.
-2. Call your number. Expect a ring cue, then Maren's introduction, with the header showing **On call**.
+2. Call your number. Expect a ring cue, then Maren's introduction, with the header showing **On call** and the tape reels turning while she speaks.
 3. Work through the case. **Wait for each line to finish before pressing a key**, except in step 6.
 4. Ask "What happened during the radar blackout?" You should hear twenty-one fourteen.
 5. Press `1`. Say "Bonjour, read me the coastguard cable." The reply should be in French with code 74. Then say "En anglais. Qui a effacé la bande quatre ?" for the English answer with 21:22.
-6. Press `2`. While Viktor talks, say "You're lying." The audio should stop and the intercept log should show **ROLLED BACK**. If he stays silent, ask "What was that?" He should give the digits one nine.
+6. Press `2`. While Viktor talks, say "You're lying." The audio should stop, the reels should jolt backwards with the VU needle pegged red, and the intercept log should show **ROLLED BACK**. If he stays silent, ask "What was that?" He should give the digits one nine.
 7. Press `3`, wait, then dial `7419`. Expect the unlock sound and **CASE CLOSED**.
 8. Hang up and call again. Expect "Welcome back to Station Nine."
 
 Also try pressing a key while a character is still talking. The TwiML does not set `reportInputDuringAgentSpeech`, and Twilio's [current default is `none`](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay), so the key may stop the audio without reaching the app. If you see that, add `"reportInputDuringAgentSpeech": "any"` to the `ConversationRelay` attributes in `twiml_response` (`server/app.py`) and redeploy.
 
-What the console shows for a phone call: patch cord, transcript, clues, chart, vault digits and protocol frames. The tape reels and VU meter animate only for calls made from the browser.
+What the console shows for a followed phone call: patch cord, transcript, clues, chart, vault digits, protocol frames and the tape deck. The deck is driven by the relay frames (`play`, `text`, `rollback`), not by the call audio, and times each reply from its length, so the reels can stop a moment before or after Twilio's voice.
 
 ### Reset between takes
 

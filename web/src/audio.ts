@@ -120,7 +120,8 @@ export function sentenceBoundary(text: string, from: number): number {
   return end;
 }
 
-const CHARS_PER_SECOND = 15;
+/** Speaking rate used to time replies, close to Twilio's default TTS voices. */
+export const CHARS_PER_SECOND = 15;
 
 interface Segment {
   start: number;
@@ -145,12 +146,19 @@ export class Speaker {
   private utterance: SpeechSynthesisUtterance | null = null;
   private startedAt = 0;
   language: Language = 'en-US';
+  /** Browser OS TTS defaults off so the simulator never speaks robotic voices unexpectedly. */
+  muted = true;
 
   constructor(
     private onChange: (active: boolean) => void = () => undefined,
     private ready: () => Promise<void> = () => Promise.resolve(),
     private synth: SpeechSynthesis | null = typeof speechSynthesis === 'undefined' ? null : speechSynthesis,
   ) {}
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (muted) this.synth?.cancel();
+  }
 
   get active(): boolean {
     return this.live && this.text.trim().length > 0;
@@ -250,7 +258,7 @@ export class Speaker {
       this.halt();
       this.pump();
     };
-    const silent = !this.synth || typeof SpeechSynthesisUtterance === 'undefined';
+    const silent = this.muted || !this.synth || typeof SpeechSynthesisUtterance === 'undefined';
     let failed = silent;
     this.timer = setInterval(() => {
       const elapsed = Date.now() - began;

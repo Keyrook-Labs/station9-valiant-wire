@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DTMF_FREQUENCIES, DTMF_KEYS, Speaker, cuePath, sentenceBoundary, spokenPrefix } from './audio';
+import { CHARS_PER_SECOND, DTMF_FREQUENCIES, DTMF_KEYS, Speaker, cuePath, sentenceBoundary, spokenPrefix } from './audio';
 import { isUnsaved, utcStamp } from './components/InterceptTranscript';
 import { CHART_PLOTS, plotted } from './components/NauticalChart';
 import { FIELD_NOTES, cordPath, patchDigits } from './components/SwitchboardPanel';
-import { VU_MAX_DB, VU_MIN_DB, needleAngle, reelSpeed, vuLevel } from './components/TapeDeck';
+import { JOLT_MS, VU_MAX_DB, VU_MIN_DB, needleAngle, reelSpeed, vuLevel } from './components/TapeDeck';
 import {
   SESSION_KEY, TokenAssembler, getSessionId, isValidSessionId, newCallSid, parseRelayFrame,
 } from './relayClient';
-import type { TranscriptTurn } from './types';
+import type { ConsoleMessage, ProtocolEvent, Snapshot, TranscriptTurn } from './types';
+import {
+  CUT_HOLD_MS, IDLE_DECK, RING_MS, SPEECH_TAIL_MS, STREAM_STALL_MS, nextRemoteDeck, remoteDeadline, remoteMode,
+  type RemoteDeck,
+} from './useStation';
 
 const sources = import.meta.glob(['./**/*.{ts,tsx}', '!./**/*.test.ts'], {
   query: '?raw', import: 'default', eager: true,
@@ -76,6 +80,21 @@ describe('interrupt slicing', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(speaker.active).toBe(false);
   });
+
+  it('mutes browser OS speech synthesis by default unless explicitly enabled', () => {
+    const speak = vi.fn();
+    const cancel = vi.fn();
+    const fakeSynth = { speak, cancel, getVoices: () => [] } as unknown as SpeechSynthesis;
+    const speaker = new Speaker(undefined, () => Promise.resolve(), fakeSynth);
+    expect(speaker.muted).toBe(true);
+    speaker.update(LINE, true);
+    expect(speak).not.toHaveBeenCalled();
+    speaker.setMuted(false);
+    expect(speaker.muted).toBe(false);
+    speaker.setMuted(true);
+    expect(cancel).toHaveBeenCalled();
+    speaker.stop();
+  });
 });
 
 describe('ConversationRelay stream', () => {
@@ -132,7 +151,11 @@ describe('hardware deck', () => {
     expect(reelSpeed('idle', 0)).toBe(0);
     expect(reelSpeed('listening', 500)).toBe(0);
     expect(reelSpeed('interrupted', 50)).toBeLessThan(0);
-    expect(reelSpeed('interrupted', 900)).toBe(0);
+    expect(reelSpeed('interrupted', JOLT_MS - 1)).toBeLessThan(0);
+    expect(reelSpeed('interrupted', JOLT_MS)).toBe(0);
+    expect(vuLevel('interrupted', 0, JOLT_MS - 1)).toBe(VU_MAX_DB);
+    expect(vuLevel('interrupted', 0, JOLT_MS)).toBe(VU_MIN_DB);
+    expect(JOLT_MS).toBe(350);
   });
 
   it('offers at most two field-note leads per extension', () => {
@@ -155,6 +178,74 @@ describe('hardware deck', () => {
     expect(d).toBe('M30 70 Q215 110 400 70');
     expect(control[1]).toBeLessThanOrEqual(110);
     expect(cordPath([30, 70], [90, 70], 200).control[1]).toBeGreaterThan(70);
+  });
+});
+
+describe('remote call deck', () => {
+  let id = 0;
+  const frame = (frame_type: string, payload: Record<string, unknown>, direction: ProtocolEvent['direction'] = 'outbound'):
+    ConsoleMessage => ({
+      type: 'protocol', sessionId: 'a'.repeat(64),
+      event: { id: ++id, direction, frame_type, payload: { type: frame_type, ...payload }, created_at: 0 },
+    });
+  const rollback: ConsoleMessage = {
+    type: 'rollback', sessionId: 'a'.repeat(64), interruptionCount: 1,
+    rollback: { turnId: 3, spokenPrefix: 'I was at Pier Two', interruptedTail: ' until 21:30.' },
+  };
+  const feed = (messages: [number, ConsoleMessage][]): RemoteDeck =>
+    messages.reduce((deck, [at, message]) => nextRemoteDeck(deck, message, at), IDLE_DECK);
+
+  it('rings briefly on the ring cue, queues speech behind it, and ignores other cues', () => {
+    const deck = feed([[0, frame('play', { source: 'https://station.example/audio/ring.wav', loop: 1 })]]);
+    expect(remoteMode(deck, RING_MS - 1)).toBe('ringing');
+    expect(remoteMode(deck, RING_MS)).toBe('idle');
+    expect(remoteDeadline(deck, 100)).toBe(RING_MS - 100);
+    const welcome = nextRemoteDeck(deck, frame('text', { token: 'Station Nine.', last: false }), 5);
+    expect(remoteMode(welcome, 100)).toBe('ringing');
+    expect(remoteMode(welcome, RING_MS)).toBe('speaking');
+    const click = nextRemoteDeck(IDLE_DECK, frame('play', { source: '/audio/patch_click.wav' }), 0);
+    expect(remoteMode(click, 10)).toBe('idle');
+    expect(click.live).toBe(true);
+  });
+
+  it('runs while Twilio streams tokens and for a tail after last:true', () => {
+    let deck = feed([[0, frame('text', { token: 'Station ', last: false })]]);
+    expect(remoteMode(deck, 2000)).toBe('speaking');
+    deck = nextRemoteDeck(deck, frame('text', { token: 'Nine.', last: false }), 2000);
+    deck = nextRemoteDeck(deck, frame('text', { token: '', last: true }), 2500);
+    expect(remoteMode(deck, 2500 + SPEECH_TAIL_MS - 1)).toBe('speaking');
+    expect(remoteMode(deck, 2500 + SPEECH_TAIL_MS)).toBe('idle');
+    expect(remoteDeadline(deck, 2500 + SPEECH_TAIL_MS)).toBeNull();
+  });
+
+  it('keeps running until Twilio has voiced a long reply that streamed in quickly', () => {
+    const line = 'x'.repeat(CHARS_PER_SECOND * 4);
+    const deck = feed([[0, frame('text', { token: line, last: false })], [200, frame('text', { token: '', last: true })]]);
+    expect(remoteMode(deck, 4000 + SPEECH_TAIL_MS - 1)).toBe('speaking');
+    expect(remoteMode(deck, 4000 + SPEECH_TAIL_MS)).toBe('idle');
+  });
+
+  it('stops a stalled stream that never sends last:true', () => {
+    const deck = feed([[0, frame('text', { token: 'Pier ', last: false })]]);
+    expect(remoteMode(deck, STREAM_STALL_MS)).toBe('idle');
+  });
+
+  it('cuts in on rollback over a reply in progress, then follows the next reply', () => {
+    let deck = feed([[0, frame('text', { token: 'I was at Pier Two', last: false })], [400, rollback]]);
+    expect(remoteMode(deck, 401)).toBe('interrupted');
+    expect(remoteMode(deck, 400 + CUT_HOLD_MS)).toBe('idle');
+    deck = nextRemoteDeck(deck, frame('text', { token: 'You cut me off.', last: false }), 900);
+    expect(remoteMode(deck, 901)).toBe('interrupted');
+    expect(remoteMode(deck, 400 + CUT_HOLD_MS)).toBe('speaking');
+  });
+
+  it('ignores inbound frames and resets when the call ends', () => {
+    const speaking = feed([[0, frame('text', { token: 'Hello', last: false })]]);
+    expect(nextRemoteDeck(speaking, frame('dtmf', { digit: '2' }, 'inbound'), 10)).toBe(speaking);
+    const ended = { type: 'state', sessionId: 'x', snapshot: { active: false } as Snapshot } as ConsoleMessage;
+    expect(nextRemoteDeck(speaking, ended, 10)).toEqual(IDLE_DECK);
+    const active = { type: 'state', sessionId: 'x', snapshot: { active: true } as Snapshot } as ConsoleMessage;
+    expect(nextRemoteDeck(speaking, active, 10)).toBe(speaking);
   });
 });
 

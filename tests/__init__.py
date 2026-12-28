@@ -1,1 +1,1 @@
-"""SWITCHBOARD 9 integration tests."""
+"""Station 9: Valiant Wire integration tests."""

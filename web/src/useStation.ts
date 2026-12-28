@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CuePlayer, Speaker, playDtmf, spokenPrefix } from './audio';
+import { CHARS_PER_SECOND, CuePlayer, Speaker, playDtmf, spokenPrefix } from './audio';
 import {
   ConsoleLiveClient, RelayClient, TokenAssembler, api, connectSoftphone, getSessionId, type Softphone,
 } from './relayClient';
@@ -32,6 +32,73 @@ function recognitionClass(): (new () => Recognition) | null {
   return (scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null) as (new () => Recognition) | null;
 }
 
+/** How long a ring cue keeps the deck in its ringing pattern. */
+export const RING_MS = 1400;
+/** Margin after the estimated end of a reply, so the reels stop just after Twilio's voice does. */
+export const SPEECH_TAIL_MS = 1200;
+/** A stream that stops sending tokens without `last: true` is treated as dropped after this long. */
+export const STREAM_STALL_MS = 6000;
+/** How long a cut-in holds the deck on its rolled-back caption, matching the simulator's CUT IN. */
+export const CUT_HOLD_MS = 1400;
+
+/**
+ * Deck state derived from another connection's frames on /ws/console, used for PSTN and WebRTC calls
+ * whose audio never passes through this browser. Times are on the caller's clock (`performance.now()`).
+ */
+export interface RemoteDeck {
+  /** The ring cue plays until this time. Twilio queues speech behind it, so it shows first. */
+  ringUntil: number;
+  /** Speech runs until this time. */
+  speakUntil: number;
+  /** When Twilio starts voicing the current reply, and how many characters it has been sent. */
+  replyStart: number;
+  replyChars: number;
+  /** A cut-in shows until this time, over everything else. */
+  cutUntil: number;
+  /** True once any outbound relay frame has been seen on this feed. */
+  live: boolean;
+}
+
+export const IDLE_DECK: RemoteDeck = { ringUntil: 0, speakUntil: 0, replyStart: 0, replyChars: 0, cutUntil: 0, live: false };
+
+/** Advances the remote deck for one live console message received at `now`. */
+export function nextRemoteDeck(deck: RemoteDeck, message: ConsoleMessage, now: number): RemoteDeck {
+  if (message.type === 'rollback') return { ...deck, ringUntil: 0, speakUntil: 0, cutUntil: now + CUT_HOLD_MS };
+  if (message.type === 'state') return message.snapshot.active ? deck : IDLE_DECK;
+  // The server can also send a bare `resync` notice, which carries no frame.
+  if (message.type !== 'protocol' || !message.event) return deck;
+  const { direction, frame_type: type, payload } = message.event;
+  if (direction !== 'outbound') return deck;
+  if (type === 'play') {
+    const ring = typeof payload.source === 'string' && /\/ring\.wav$/.test(payload.source);
+    return ring ? { ...deck, ringUntil: now + RING_MS, speakUntil: 0, live: true } : { ...deck, live: true };
+  }
+  if (type === 'text') {
+    // Tokens arrive faster than Twilio speaks them, so the reply's length sets when the voice ends.
+    const fresh = deck.speakUntil <= now;
+    const replyStart = fresh ? Math.max(now, deck.ringUntil) : deck.replyStart;
+    const replyChars = (fresh ? 0 : deck.replyChars) + (typeof payload.token === 'string' ? payload.token.length : 0);
+    const voiceEnd = Math.max(now, replyStart + (replyChars / CHARS_PER_SECOND) * 1000);
+    const speakUntil = payload.last !== false ? voiceEnd + SPEECH_TAIL_MS : Math.max(voiceEnd, now + STREAM_STALL_MS);
+    return { ...deck, speakUntil, replyStart, replyChars, live: true };
+  }
+  if (type === 'end') return { ...IDLE_DECK, live: true };
+  return { ...deck, live: true };
+}
+
+/** The deck mode the remote call shows at `now`. */
+export function remoteMode(deck: RemoteDeck, now: number): 'idle' | 'ringing' | 'speaking' | 'interrupted' {
+  if (now < deck.cutUntil) return 'interrupted';
+  if (now < deck.ringUntil) return 'ringing';
+  return now < deck.speakUntil ? 'speaking' : 'idle';
+}
+
+/** Milliseconds until `remoteMode` next changes on its own, or null when nothing is pending. */
+export function remoteDeadline(deck: RemoteDeck, now: number): number | null {
+  const pending = [deck.cutUntil, deck.ringUntil, deck.speakUntil].filter((time) => time > now);
+  return pending.length ? Math.min(...pending) - now : null;
+}
+
 function mergeEvents(current: ProtocolEvent[], incoming: ProtocolEvent[]): ProtocolEvent[] {
   const byId = new Map(current.map((event) => [event.id, event]));
   for (const event of incoming) byId.set(event.id, event);
@@ -54,6 +121,7 @@ export function useStation() {
   const [interrupted, setInterrupted] = useState(false);
   const [notice, setNotice] = useState('');
   const [operator, setOperator] = useState<'off' | 'connecting' | 'on'>('off');
+  const [voicePreview, setVoicePreview] = useState(false);
 
   const relay = useRef<RelayClient | null>(null);
   const phone = useRef<Softphone | null>(null);
@@ -71,6 +139,19 @@ export function useStation() {
   const snapshotRef = useRef<Snapshot | null>(null);
   snapshotRef.current = snapshot;
   const recognition = useRef<Recognition | null>(null);
+  const remoteDeck = useRef<RemoteDeck>(IDLE_DECK);
+  const remoteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [remote, setRemote] = useState<ReturnType<typeof remoteMode>>('idle');
+  const [take, setTake] = useState(0);
+
+  /** Re-reads the remote deck and wakes up again when its current phase lapses. */
+  const refreshRemote = useCallback(function refresh() {
+    const now = performance.now();
+    setRemote(remoteMode(remoteDeck.current, now));
+    clearTimeout(remoteTimer.current);
+    const wait = remoteDeadline(remoteDeck.current, now);
+    remoteTimer.current = wait === null ? undefined : setTimeout(refresh, wait + 1);
+  }, []);
 
   const applyLanguage = useCallback((next: Language) => {
     languageRef.current = next;
@@ -79,24 +160,32 @@ export function useStation() {
   }, []);
 
   const onConsole = useCallback((message: ConsoleMessage) => {
+    const now = performance.now();
+    const before = remoteDeck.current;
+    remoteDeck.current = nextRemoteDeck(before, message, now);
+    // A rollback on a call this browser is not carrying jolts the reels again, even mid-cut.
+    if (message.type === 'rollback' && !relay.current) setTake((take) => take + 1);
+    if (remoteDeck.current !== before) refreshRemote();
     if (message.type === 'state') {
       setSnapshot(message.snapshot);
       setEvents((current) => mergeEvents(current, message.snapshot.protocolEvents));
     } else if (message.type === 'protocol') {
       setEvents((current) => mergeEvents(current, [message.event]));
-    } else {
+    } else if (message.type === 'rollback') {
       setSnapshot((current) => current && {
         ...current, state: { ...current.state, interruptionCount: message.interruptionCount },
       });
     }
-  }, []);
+  }, [refreshRemote]);
 
   const subscribe = useCallback((id: string) => {
     consoleClient.current?.close();
     setSnapshot(null);
     setEvents([]);
+    remoteDeck.current = IDLE_DECK;
+    refreshRemote();
     consoleClient.current = new ConsoleLiveClient(id, onConsole, setOnline);
-  }, [onConsole]);
+  }, [onConsole, refreshRemote]);
 
   const silence = useCallback(() => {
     speaker.current!.stop();
@@ -127,6 +216,7 @@ export function useStation() {
       endCall();
       consoleClient.current?.close();
       operatorClient.current?.close();
+      clearTimeout(remoteTimer.current);
     };
   }, [sessionId, subscribe, endCall]);
 
@@ -250,6 +340,7 @@ export function useStation() {
     setCanCutLast(false);
     setLive(null);
     setInterrupted(true);
+    setTake((count) => count + 1);
     relay.current?.send({ type: 'interrupt', utteranceUntilInterrupt: prefix, durationUntilInterruptMs: duration });
   };
 
@@ -350,14 +441,30 @@ export function useStation() {
     }, (up) => setOperator(up ? 'on' : 'off'), key);
   };
 
+  const localCall = transport === 'simulator' && phase !== 'idle';
+  // Calls carried elsewhere (PSTN, or WebRTC followed through the operator feed) drive the deck from frames.
+  const following = !localCall && snapshot?.active === true;
+  const scope: ScopeMode = interrupted ? 'interrupted' : listening ? 'listening'
+    : localCall ? (phase === 'ringing' ? 'ringing' : speaking ? 'speaking' : 'listening')
+    : following && remote !== 'idle' ? remote
+    : phase === 'ringing' ? 'ringing'
+    : following || phase === 'connected' ? 'listening' : 'idle';
+
+  const toggleVoicePreview = () => {
+    setVoicePreview((current) => {
+      const next = !current;
+      speaker.current?.setMuted(!next);
+      return next;
+    });
+  };
+
   return {
     sessionId, health, snapshot, events, online, phase, transport, live, speaking, listening, notice, operator,
+    voicePreview, toggleVoicePreview,
     language: phase === 'idle' ? snapshot?.state.currentLanguage ?? language : language,
     canInterrupt: transport === 'simulator' && phase !== 'idle' && (speaking || canCutLast),
     micSupported: recognitionClass() !== null,
-    scope: (interrupted ? 'interrupted' : listening ? 'listening' : phase === 'ringing' ? 'ringing'
-      : speaking || (transport === 'webrtc' && phase === 'connected') ? 'speaking'
-      : phase === 'connected' ? 'listening' : 'idle') as ScopeMode,
+    scope, take,
     pickUp, endCall, say, sayOn, dial, interrupt, startListening, stopListening, reset, callOut,
     followLiveCalls, dismissNotice: () => setNotice(''),
   };

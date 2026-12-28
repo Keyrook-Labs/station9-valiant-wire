@@ -33,7 +33,7 @@ from .twilio_security import (
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 LOCAL_ORIGIN = r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?"
 MAX_FORM = 32_768
 
@@ -119,7 +119,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="SWITCHBOARD 9", version=VERSION, lifespan=lifespan)
+    app = FastAPI(title="Station 9: Valiant Wire", version=VERSION, lifespan=lifespan)
     base = urlsplit(configured_base())
     app.add_middleware(
         CORSMiddleware,

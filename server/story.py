@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-TITLE = "Station 9 — The Vanishing of MV Valiant"
+TITLE = "Station 9: Valiant Wire"
 PIN = "7419"
 VICTOR_CONTRADICTION = "viktor_timeline"
 CHARACTERS = {

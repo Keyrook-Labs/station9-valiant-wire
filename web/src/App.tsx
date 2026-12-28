@@ -22,7 +22,7 @@ function Header({ station, onInspect, onOutbound, inspecting }: {
 
   return (
     <header className="station-header">
-      <h1>Station 9 <span>North Sea naval radio switchboard · Nov 1987</span></h1>
+      <h1>Station 9: Valiant Wire <span>North Sea naval radio switchboard · Nov 1987</span></h1>
       <span className="status" role="status">
         <i className={`led ${status === 'On call' ? 'on' : status === 'Ringing' ? 'ringing' : status === 'Offline' ? 'off' : 'ready'}`} />
         {status}
@@ -33,6 +33,14 @@ function Header({ station, onInspect, onOutbound, inspecting }: {
         {health?.voiceSdkConfigured ? ' · Twilio Voice SDK ready' : ''}
       </span>
       <nav>
+        <button
+          type="button"
+          aria-pressed={station.voicePreview}
+          title="Browser OS speech preview (off by default — real Twilio calls stream Neural2 voices)"
+          onClick={station.toggleVoicePreview}
+        >
+          {station.voicePreview ? 'OS Voice: On' : 'OS Voice: Off'}
+        </button>
         <button type="button" onClick={onInspect} aria-expanded={inspecting}>Protocol Inspector</button>
         {health?.outboundEnabled && <button type="button" onClick={onOutbound}>Outbound Call</button>}
         <button

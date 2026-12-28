@@ -1,8 +1,10 @@
-# Switchboard 9 — System Architecture
+# Station 9: Valiant Wire · System Architecture
+
+*A 1987 North Sea Maritime Mystery over Twilio ConversationRelay*
 
 ## 1. Twilio Voice Stack
 
-Switchboard 9 uses **Twilio ConversationRelay** as the real-time voice transport, paired with optional **Twilio Voice JavaScript SDK** (WebRTC browser calls) and **Twilio REST API** (rate-limited outbound callback):
+Station 9: Valiant Wire uses **Twilio ConversationRelay** as the real-time voice transport, paired with optional **Twilio Voice JavaScript SDK** (WebRTC browser calls) and **Twilio REST API** (rate-limited outbound callback):
 
 1. **Inbound Call / WebRTC Webhook (`POST /twiml/voice`):**
    - Validates `X-Twilio-Signature` using exact HMAC-SHA1 over URL + sorted POST form parameters (`hmac.compare_digest`).
@@ -25,13 +27,27 @@ When Twilio detects caller speech over NPC audio, it emits:
   "durationUntilInterruptMs": 4933
 }
 ```
-Switchboard 9 executes four atomic steps:
+The server executes four atomic steps:
 1. Cancels the active async LLM streaming task immediately (`stop_generation()`).
 2. Truncates the latest assistant turn in both in-memory LLM history and SQLite `transcripts` strictly to `utteranceUntilInterrupt`, storing the unheard remainder in `interrupted_tail`.
 3. If the caller interrupted Harbor Chief **Viktor Lind** (`Ext 2`), raises suspicion (`+20`), records the `viktor_timeline` contradiction, and surfaces his slip (`vault_suffix`: `19`).
 4. Publishes a `rollback` event over `WS /ws/console/{session_id}` so the Intercept Console strikes through the unspoken tail live.
 
-## 3. Data & Security Boundaries
+## 3. Console Tape Deck on Live Calls
+
+Phone and WebRTC audio never passes through the console browser, so the tape deck reads the call from the frames on `WS /ws/console/{session_id}` (`nextRemoteDeck` in `web/src/useStation.ts`):
+
+| Console message | Deck |
+|---|---|
+| `protocol`, outbound `play` of `ring.wav` | Ringing for 1.4 s. Speech that arrives meanwhile starts after the ring |
+| `protocol`, outbound `text` with `last: false` | Reels run and the VU needle moves. Tokens arrive faster than Twilio speaks, so the run time comes from the reply length at 15 characters a second. A stream that sends no token for 6 s is treated as dropped |
+| `protocol`, outbound `text` with `last: true` | Keeps running until the estimated end of the reply, plus 1.2 s |
+| `rollback` | Reels jolt backwards for 0.35 s, the VU needle pegs in the red and the peak lamp lights. The caption holds for 1.4 s |
+| `state` with `active: false` | Transport stopped |
+
+Inbound frames do not move the deck. A browser simulator call drives the deck from its own audio instead.
+
+## 4. Data & Security Boundaries
 
 - **Privacy-preserving persistence (`server/db.py`):** SQLite in WAL mode stores caller progression keyed only by salted SHA-256 hashes — raw E.164 numbers are never persisted in plaintext, and numbers in transcripts/protocol logs are redacted.
 - **Anti-fraud outbound protection (`server/twilio_security.py`):** `POST /api/call/outbound` defaults to disabled (`OUTBOUND_CALL_ENABLED=false`), requires `X-Outbound-Key` (`OUTBOUND_API_KEY`), validates strict E.164 format, and enforces atomic SQLite per-IP, per-destination, and global hourly limits.

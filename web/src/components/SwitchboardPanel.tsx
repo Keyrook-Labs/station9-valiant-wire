@@ -303,7 +303,7 @@ export function SwitchboardPanel({ station }: { station: Station }) {
         <p className="hint">Live Twilio call. Speak into your microphone; the keypad sends DTMF.</p>
       )}
 
-      <TapeDeck mode={station.scope} />
+      <TapeDeck mode={station.scope} take={station.take} />
 
       <section className="plate" aria-label="Active speaker">
         <div className="plate-head">

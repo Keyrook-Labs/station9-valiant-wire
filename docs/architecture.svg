@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" role="img" aria-label="Switchboard 9 Twilio ConversationRelay Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" role="img" aria-label="Station 9: Valiant Wire, Twilio ConversationRelay architecture">
+  <title>Station 9: Valiant Wire · Twilio ConversationRelay architecture</title>
   <defs>
     <style>
       .bg { fill: #11100f; }
@@ -34,8 +35,8 @@
   <rect x="20" y="20" width="1080" height="580" rx="6" fill="none" stroke="rgba(236,228,212,0.10)" />
 
   <!-- Header -->
-  <text x="44" y="58" class="title">SWITCHBOARD 9 — TWILIO CONVERSATIONRELAY ARCHITECTURE</text>
-  <text x="44" y="78" class="sub">Station 9 (1987) · Multi-Extension DTMF Patching · Bilingual EN↔FR · Exact Barge-In Rollback · Persistent Caller Memory</text>
+  <text x="44" y="58" class="title">STATION 9: VALIANT WIRE · TWILIO CONVERSATIONRELAY ARCHITECTURE</text>
+  <text x="44" y="78" class="sub">A 1987 North Sea Maritime Mystery over Twilio ConversationRelay · DTMF Extensions · EN↔FR · Barge-In Rollback · Caller Memory</text>
   <line x1="44" y1="92" x2="1076" y2="92" stroke="rgba(236,228,212,0.12)" />
 
   <!-- Left Column: Caller Channels -->
@@ -57,7 +58,7 @@
   <text x="60" y="424" class="box-t">React + Web Audio DTMF</text>
   <text x="60" y="442" class="box-t">ConversationRelay Simulator</text>
   <text x="60" y="460" class="box-t">Live Transcript + Rollback</text>
-  <text x="60" y="478" class="box-t">Evidence Dossier &amp; Scope</text>
+  <text x="60" y="478" class="box-t">Tape Deck + Evidence Desk</text>
 
   <!-- Middle-Left: Twilio Voice Edge -->
   <text x="304" y="120" class="tag">02 · TWILIO VOICE LAYER</text>
@@ -74,7 +75,7 @@
   <text x="320" y="330" class="box-t">/twiml/voice &amp; /ws/relay</text>
 
   <!-- Middle-Right: FastAPI Orchestrator -->
-  <text x="580" y="120" class="tag">03 · SWITCHBOARD 9 FASTAPI ENGINE</text>
+  <text x="580" y="120" class="tag">03 · STATION 9 FASTAPI ENGINE</text>
   <rect x="580" y="132" width="256" height="362" rx="4" class="panel" />
   <text x="596" y="158" class="box-h">POST /twiml/voice</text>
   <text x="596" y="176" class="box-t">Emits &lt;ConversationRelay&gt;</text>
@@ -148,5 +149,5 @@
   <!-- Bottom Footer Strip -->
   <rect x="44" y="520" width="1032" height="58" rx="4" class="panel" />
   <text x="60" y="544" class="tag">ANTI-FRAUD &amp; PRODUCTION GUARDRAILS</text>
-  <text x="60" y="564" class="box-t">HMAC-SHA1 Twilio Signature (HTTP+WS) · E.164 Salted Hashing · Outbound Gated by OUTBOUND_API_KEY + Per-IP/Dest Rate Limits · 68/68 Automated Tests</text>
+  <text x="60" y="564" class="box-t">HMAC-SHA1 Twilio Signature (HTTP+WS) · E.164 Salted Hashing · Outbound Gated by OUTBOUND_API_KEY + Per-IP/Dest Rate Limits · 74/74 Automated Tests</text>
 </svg>

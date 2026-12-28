@@ -1,4 +1,4 @@
-# Devpost submission kit
+# Devpost submission kit · Station 9: Valiant Wire
 
 Replace every `<...>` before submitting.
 
@@ -11,11 +11,14 @@ Replace every `<...>` before submitting.
 - [ ] Video made per [DEMO_SCRIPT.md](DEMO_SCRIPT.md), public on YouTube, under 3 minutes
 - [ ] Number funded and answering, and kept that way until judging ends
 - [ ] Testing instructions below match what you actually deployed (LLM provider, Voice SDK on or off)
-- [ ] Another project on Devpost is already called "Switchboard Nine". Consider the title below with its subtitle
 
 ## Project name
 
-Switchboard 9: The Vanishing of MV Valiant
+Station 9: Valiant Wire
+
+## Tagline / subtitle
+
+A 1987 North Sea Maritime Mystery over Twilio ConversationRelay
 
 ## Elevator pitch
 
@@ -36,7 +39,7 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 - **Press 2** for Viktor Lind, the harbor chief engineer, whose alibi breaks if you cut him off or confront him with the right timestamp.
 - **Press 3** for the tape vault. Combine two clues into a four-digit code and enter it on your keypad.
 
-Call back and the station remembers your clues and picks up where you left off. A companion web console shows the patch bay, live intercept log, sea chart, evidence ledger and raw protocol frames.
+Call back and the station remembers your clues and picks up where you left off. A companion web console shows the patch bay, a reel-to-reel tape deck that follows the live call, the intercept log, sea chart, evidence ledger and raw protocol frames.
 
 It is for people who like detective games and audio drama, and needs nothing but a phone.
 
@@ -63,7 +66,8 @@ Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for c
 
 - Interrupting is a game mechanic with visible consequences.
 - The full case can be played with no LLM key, including in a browser simulator that speaks the same relay frame protocol.
-- 68 automated tests (45 backend, 23 frontend) cover signatures, rollback, language frames, DTMF, persistence and outbound limits.
+- The console's tape deck follows a real phone call from the relay frames: reels run while Twilio speaks, and a barge-in jolts them backwards and pegs the VU meter.
+- 74 automated tests (45 backend, 29 frontend) cover signatures, rollback, language frames, DTMF, persistence, outbound limits and the live-call deck.
 
 ## What we learned
 

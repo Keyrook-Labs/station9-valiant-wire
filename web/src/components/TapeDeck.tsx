@@ -4,6 +4,8 @@ import type { ScopeMode } from '../useStation';
 export const VU_MIN_DB = -20;
 export const VU_MAX_DB = 3;
 const SWEEP = 46;
+/** Length of the reverse reel jolt and the VU peg on a cut-in. */
+export const JOLT_MS = 350;
 
 const CAPTIONS: Record<ScopeMode, string> = {
   idle: 'Transport stopped',
@@ -24,7 +26,7 @@ export function needleAngle(db: number): number {
 /** Supply reel speed in degrees per second. A cut-in jolts the reels backwards, then stops them. */
 export function reelSpeed(mode: ScopeMode, sinceMs: number): number {
   if (mode === 'speaking') return 210;
-  if (mode === 'interrupted') return sinceMs < 280 ? -540 : 0;
+  if (mode === 'interrupted') return sinceMs < JOLT_MS ? -540 : 0;
   return 0;
 }
 
@@ -38,7 +40,7 @@ export function vuLevel(mode: ScopeMode, t: number, sinceMs: number): number {
     case 'listening':
       return -16 + 1.2 * Math.sin(t * 5);
     case 'interrupted':
-      return sinceMs < 140 ? VU_MAX_DB : VU_MIN_DB;
+      return sinceMs < JOLT_MS ? VU_MAX_DB : VU_MIN_DB;
     default:
       return VU_MIN_DB;
   }
@@ -134,7 +136,9 @@ function VuFace({ needle }: { needle: Ref<SVGLineElement> }) {
         );
       })}
       <text x="60" y="54" textAnchor="middle" className="vu-mark">VU</text>
-      <line ref={needle} x1="60" y1="74" x2="60" y2="22" stroke="#1b1510" strokeWidth="1"
+      <circle cx="104" cy="11" r="2.4" className="vu-peak" />
+      <text x="96" y="13" textAnchor="end" className="vu-num" fill="#3b2c19">PEAK</text>
+      <line ref={needle} className="vu-needle" x1="60" y1="74" x2="60" y2="22" strokeWidth="1"
         transform={`rotate(${needleAngle(VU_MIN_DB)} 60 74)`} />
       <rect x="44" y="66" width="32" height="10" fill="#2a231b" />
       <circle cx="60" cy="74" r="3.2" fill="#1b1510" />
@@ -142,7 +146,8 @@ function VuFace({ needle }: { needle: Ref<SVGLineElement> }) {
   );
 }
 
-export function TapeDeck({ mode }: { mode: ScopeMode }) {
+/** `take` changes on every cut-in, so a second cut-in during the first still jolts the reels. */
+export function TapeDeck({ mode, take = 0 }: { mode: ScopeMode; take?: number }) {
   const reelA = useRef<SVGGElement>(null);
   const reelB = useRef<SVGGElement>(null);
   const needle = useRef<SVGLineElement>(null);
@@ -159,7 +164,8 @@ export function TapeDeck({ mode }: { mode: ScopeMode }) {
       needle.current?.setAttribute('transform', `rotate(${m.needle.toFixed(2)} 60 74)`);
     };
     if (still) {
-      m.needle = needleAngle(mode === 'speaking' ? -3 : mode === 'listening' ? -16 : VU_MIN_DB);
+      m.needle = needleAngle(mode === 'speaking' ? -3 : mode === 'listening' ? -16
+        : mode === 'interrupted' ? VU_MAX_DB : VU_MIN_DB);
       wave.current?.setAttribute('d', trace(mode, 0.4));
       paint();
       return;
@@ -183,7 +189,7 @@ export function TapeDeck({ mode }: { mode: ScopeMode }) {
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [mode]);
+  }, [mode, take]);
 
   return (
     <figure className={`deck deck-${mode}`}>
