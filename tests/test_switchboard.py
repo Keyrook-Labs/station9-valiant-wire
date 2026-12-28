@@ -1,0 +1,634 @@
+import asyncio
+import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
+from time import time
+from urllib.parse import quote
+from xml.etree import ElementTree as ET
+
+import httpx
+import jwt
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+from twilio.request_validator import RequestValidator
+
+from server import llm, story
+from server import app as api
+from server.db import Database
+from server.twilio_security import compute_twilio_signature, is_e164, verify_twilio_signature
+
+BASE = "https://switchboard.example"
+PHONE = "+12025550112"
+OTHER = "+12025550113"
+SECRET = "fixture-twilio-auth-token-at-least-32-bytes"
+ACCOUNT = "AC" + "1" * 32
+API_KEY = "SK" + "2" * 32
+APP_SID = "AP" + "3" * 32
+OUTBOUND_HEADERS = {"X-Outbound-Key": "fixture-outbound-key"}
+
+
+@pytest.fixture(autouse=True)
+def settings(monkeypatch, tmp_path):
+    for key in (
+        "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER", "TWILIO_API_KEY_SID",
+        "TWILIO_API_KEY_SECRET", "TWILIO_TWIML_APP_SID", "OUTBOUND_API_KEY", "CONSOLE_API_KEY",
+        "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OUTBOUND_GLOBAL_RATE_LIMIT_PER_HOUR",
+        "OUTBOUND_RATE_LIMIT_PER_HOUR", "SWITCHBOARD_CALLER_SALT",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SWITCHBOARD_DB_PATH", str(tmp_path / "switchboard.sqlite"))
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("ENFORCE_TWILIO_SIGNATURE", "auto")
+    monkeypatch.setenv("OUTBOUND_CALL_ENABLED", "false")
+    monkeypatch.setenv("PUBLIC_BASE_URL", BASE)
+
+
+@pytest.fixture
+def client():
+    with TestClient(api.create_app()) as test_client:
+        yield test_client
+
+
+def setup_frame(sid="CA-fixture", session="investigator", number=PHONE, **params):
+    if session:
+        params["sessionId"] = session
+    return {"type": "setup", "callSid": sid, "from": number, "to": OTHER,
+            "customParameters": params}
+
+
+def speech(socket):
+    frames = []
+    for _ in range(200):
+        frame = socket.receive_json()
+        frames.append(frame)
+        if frame["type"] == "text" and frame["last"]:
+            assert frame["token"] == ""
+            return "".join(item["token"] for item in frames[:-1] if item["type"] == "text"), frames
+    pytest.fail("No final text frame")
+
+
+def open_call(socket, **kwargs):
+    socket.send_json(setup_frame(**kwargs))
+    return speech(socket)
+
+
+def prompt(socket, text, lang="en-US", *, last=True):
+    socket.send_json({"type": "prompt", "voicePrompt": text, "lang": lang, "last": last})
+
+
+def dial(socket, digits):
+    for digit in digits:
+        socket.send_json({"type": "dtmf", "digit": digit})
+
+
+def state(client, session="investigator"):
+    response = client.get(f"/api/state/{session}")
+    assert response.status_code == 200
+    return response.json()
+
+
+def play_frames(frames):
+    return [item["source"] for item in frames if item["type"] == "play"]
+
+
+def expect_console(socket, predicate, limit=150):
+    for _ in range(limit):
+        item = socket.receive_json()
+        if predicate(item):
+            return item
+    pytest.fail("Expected console event did not arrive")
+
+
+def test_health_and_cors(client):
+    response = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
+    assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
+                                   outboundEnabled=False, phoneNumber=None, llmProvider="mock",
+                                   activeCalls=0, version="1.0.0")
+    assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
+    assert "Access-Control-Allow-Origin" not in client.get(
+        "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
+    preflight = client.options("/api/call/outbound", headers={
+        "Origin": BASE, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "X-Outbound-Key",
+    })
+    assert preflight.status_code == 200
+    assert preflight.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("cue", ["ring", "patch_click", "radio_static", "vault_unlock", "vault_denied"])
+def test_serves_existing_wav(client, cue):
+    response = client.get(f"/audio/{cue}.wav")
+    assert response.status_code == 200
+    assert response.content.startswith(b"RIFF")
+    assert response.content[8:12] == b"WAVE"
+
+
+def test_twiml_structure(client):
+    response = client.post("/twiml/voice", data={"From": PHONE})
+    assert response.status_code == 200
+    assert response.headers["Content-Type"].startswith("application/xml")
+    relay = ET.fromstring(response.content).find("./Connect/ConversationRelay")
+    assert relay is not None
+    assert relay.attrib["url"] == "wss://switchboard.example/ws/relay"
+    assert relay.attrib["dtmfDetection"] == relay.attrib["interruptible"] == "true"
+    assert relay.attrib["welcomeGreeting"] == ""
+    assert relay.attrib["voice"] == "en-US-Neural2-F"
+    assert {element.attrib["code"] for element in relay.findall("Language")} == {"en-US", "fr-FR"}
+    assert relay.find("Parameter") is None
+    assert PHONE not in response.text
+
+
+def test_signature_matches_twilio_sdk_and_handles_duplicates():
+    params = httpx.QueryParams([("Digits", "2"), ("From", PHONE), ("Digits", "1"), ("Digits", "2")])
+    url = BASE + "/twiml/voice?foo=%2B"
+    expected = RequestValidator(SECRET).compute_signature(url, params)
+    assert compute_twilio_signature(SECRET, url, params) == expected
+    assert verify_twilio_signature(SECRET, url, params, expected)
+    assert not verify_twilio_signature(SECRET, url, params, "wrong")
+    assert not verify_twilio_signature(SECRET, url, params, "💡")
+
+
+def test_signed_twiml_accepts_original_and_rejects_tampering(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    params = {"From": PHONE, "To": OTHER, "Direction": "inbound"}
+    url = "/twiml/voice?source=a%2Bb"
+    headers = {"X-Twilio-Signature": RequestValidator(SECRET).compute_signature(BASE + url, params)}
+    assert client.post(url, data=params, headers=headers).status_code == 200
+    assert client.post(url, data=params | {"From": OTHER}, headers=headers).status_code == 403
+    assert client.post(url, data=params).status_code == 403
+
+
+def test_explicit_signature_mode_fails_closed_without_token(client, monkeypatch):
+    monkeypatch.setenv("ENFORCE_TWILIO_SIGNATURE", "true")
+    assert client.post("/twiml/voice", data={"From": PHONE}).status_code == 403
+
+
+def test_signed_twilio_relay_broadcasts_pstn_call(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    monkeypatch.setenv("CONSOLE_API_KEY", "fixture-console-token")
+    form = {"From": OTHER, "To": PHONE, "Direction": "outbound-api", "CallSid": "CA-live"}
+    signature = compute_twilio_signature(SECRET, BASE + "/twiml/voice", form)
+    response = client.post("/twiml/voice", data=form, headers={"X-Twilio-Signature": signature})
+    caller_hash = ET.fromstring(response.content).find(".//Parameter").attrib["value"]
+    assert caller_hash == client.app.state.db.identity(PHONE)
+    ws_signature = compute_twilio_signature(SECRET, "wss://switchboard.example/ws/relay/", {})
+    with client.websocket_connect("/ws/console/live", subprotocols=[
+        "switchboard-console", "auth.fixture-console-token",
+    ]) as console:
+        assert console.accepted_subprotocol == "switchboard-console"
+        with client.websocket_connect("/ws/relay", headers={"X-Twilio-Signature": ws_signature}) as relay:
+            _, frames = open_call(relay, sid="CA-live", session=None, number=OTHER, callerSession=caller_hash)
+            assert frames[0] == {"type": "play", "source": BASE + "/audio/ring.wav",
+                                 "loop": 1, "interruptible": True}
+            event = expect_console(console, lambda item: item["type"] == "state")
+            assert event["sessionId"] == caller_hash
+            assert event["snapshot"]["state"]["callCount"] == 1
+            assert state(client, caller_hash)["active"] is True
+
+
+def test_unsigned_pstn_rejected_but_local_simulator_can_connect(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws/relay"):
+        pass
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws/relay", headers={"Origin": "https://evil.example"}):
+        pass
+    with client.websocket_connect("/ws/relay", headers={"Origin": "http://localhost:5173"}) as socket:
+        _, frames = open_call(socket, callerSession=client.app.state.db.identity(PHONE))
+        assert frames[0]["loop"] is False
+        assert state(client)["state"]["callCount"] == 1
+        assert state(client, client.app.state.db.identity(PHONE))["state"]["callCount"] == 0
+
+
+def test_operator_console_requires_key(client):
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws/console/live"):
+        pass
+
+
+def test_setup_streams_exact_text_and_tracks_latency(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        heard, frames = open_call(socket)
+        assert "Station Nine" in heard
+        assert play_frames(frames) == ["/audio/ring.wav"]
+        assert client.get("/api/health").json()["activeCalls"] == 1
+        prompt(socket, "Tell me about the radar blackout and the Bergen crate.")
+        heard, frames = speech(socket)
+        assert "twenty-one fourteen" in heard
+        assert "four-ton" in heard
+        assert all(not item["last"] for item in frames[:-1] if item["type"] == "text")
+        saved = state(client)
+        assert saved["transcripts"][-1]["text"] == heard
+        assert saved["transcripts"][-1]["latency_ms"] >= 0
+        assert saved["latency"]["samples"] == 1
+        assert saved["state"]["unlockedClues"] == ["logbook_gap", "manifest_weight"]
+    assert client.get("/api/health").json()["activeCalls"] == 0
+
+
+def test_partial_prompt_does_not_create_turn(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        prompt(socket, "partial", last=False)
+        prompt(socket, "the manifest")
+        heard, _ = speech(socket)
+        assert "four-ton" in heard
+        assert [record["text"] for record in state(client)["transcripts"] if record["role"] == "user"] == ["the manifest"]
+
+
+def test_returning_phone_caller_persists_across_app_instances():
+    for number in (1, 2):
+        with TestClient(api.create_app()) as client:
+            with client.websocket_connect("/ws/relay") as socket:
+                heard, _ = open_call(socket, sid=f"CA-fixture-{number}", session=None)
+                if number == 1:
+                    prompt(socket, "radar")
+                    speech(socket)
+                else:
+                    assert "Welcome back" in heard
+                    assert "radar blackout" in heard
+                saved = state(client, quote(PHONE, safe=""))
+                assert saved["state"]["callCount"] == number
+                assert "logbook_gap" in saved["state"]["unlockedClues"]
+
+
+def test_e164_identifiers_are_redacted_and_db_uses_wal(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, customerPhone=PHONE)
+        prompt(socket, f"My number is {PHONE}. Where is the log?")
+        speech(socket)
+    saved = state(client)
+    assert PHONE not in json.dumps(saved)
+    assert OTHER not in json.dumps(saved)
+    assert "[phone]" in json.dumps(saved)
+    with client.app.state.db.connect() as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert PHONE not in repr(conn.execute("SELECT payload_json FROM protocol_events").fetchall()[0][0])
+    assert PHONE.encode() not in client.app.state.db.path.read_bytes()
+
+
+def test_mid_sentence_interrupt_cancels_stream_and_rolls_back_history(client, monkeypatch):
+    observed_history = []
+    cancelled = asyncio.Event()
+    regular_stream = llm.stream_response
+    started_prompt = "I was at Pier Two until twenty-one thirty."
+    supplied_prefix = "I was at Pier"
+
+    async def controlled_stream(reply, history, **kwargs):
+        if reply.text == story.GREETINGS["2"] and kwargs["provider"] is None:
+            try:
+                yield started_prompt
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+            return
+        observed_history.append([dict(turn) for turn in history])
+        async with aclosing(regular_stream(reply, history, **kwargs)) as stream:
+            async for chunk in stream:
+                yield chunk
+
+    monkeypatch.setattr(llm, "stream_response", controlled_stream)
+    with client.websocket_connect("/ws/console/investigator") as console:
+        console.receive_json()
+        with client.websocket_connect("/ws/relay") as relay:
+            open_call(relay)
+            dial(relay, "2")
+            speech(relay)
+            prompt(relay, "Where were you?")
+            assert relay.receive_json() == {"type": "text", "token": started_prompt, "last": False}
+            relay.send_json({"type": "interrupt", "utteranceUntilInterrupt": supplied_prefix,
+                             "durationUntilInterruptMs": 480})
+            event = expect_console(console, lambda item: item["type"] == "rollback")
+            assert cancelled.is_set()
+            tail = started_prompt[len(supplied_prefix):]
+            assert event["rollback"]["spokenPrefix"] == supplied_prefix
+            assert event["rollback"]["interruptedTail"] == tail
+            saved = state(client)
+            assert saved["transcripts"][-1]["text"] == supplied_prefix
+            assert saved["transcripts"][-1]["interrupted_tail"] == tail
+            assert saved["state"]["interruptionCount"] == 1
+            assert saved["state"]["suspicion"] > 0
+            assert saved["state"]["contradictions"] == ["viktor_timeline"]
+            assert "vault_suffix" in saved["state"]["unlockedClues"]
+            prompt(relay, "What was that?")
+            heard, _ = speech(relay)
+            assert heard.startswith("You cut me off.")
+            rollback = next(turn for turn in observed_history[-1] if turn["id"] == event["rollback"]["turnId"])
+            assert rollback["text"] == supplied_prefix
+            assert rollback["interrupted_tail"] == tail
+
+
+def test_late_interrupt_rolls_back_a_finished_reply(client):
+    with client.websocket_connect("/ws/console/investigator") as console:
+        console.receive_json()
+        with client.websocket_connect("/ws/relay") as relay:
+            open_call(relay)
+            dial(relay, "2")
+            alibi, _ = speech(relay)
+            prefix = alibi.split(" checking", 1)[0]
+            relay.send_json({"type": "interrupt", "utteranceUntilInterrupt": prefix})
+            event = expect_console(console, lambda msg: msg["type"] == "rollback")
+            assert event["rollback"]["interruptedTail"] == alibi[len(prefix):]
+            assert state(client)["transcripts"][-1]["text"] == prefix
+
+
+def test_dtmf_routes_all_extensions_and_voice_transfer(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        for digit in "1203":
+            dial(socket, digit)
+            heard, frames = speech(socket)
+            assert heard == story.GREETINGS[digit]
+            assert play_frames(frames) == ["/audio/patch_click.wav"]
+            assert state(client)["state"]["activeExtension"] == digit
+        dial(socket, "#1")
+        assert speech(socket)[0] == story.GREETINGS["1"]
+        prompt(socket, "Transfer me to Maren")
+        assert speech(socket)[0] == story.GREETINGS["0"]
+
+
+def test_moreau_switches_languages_and_unlocks_archive_clues(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        dial(socket, "1")
+        speech(socket)
+        prompt(socket, "Bonjour, lisez le câble", "fr-FR")
+        heard, frames = speech(socket)
+        assert "soixante-quatorze" in heard
+        assert frames[0] == {"type": "language", "ttsLanguage": "fr-FR", "transcriptionLanguage": "fr-FR"}
+        assert play_frames(frames) == ["/audio/radio_static.wav"]
+        prompt(socket, "English please. Who wiped Tape 4?", "fr-FR")
+        heard, frames = speech(socket)
+        assert "Harbor Engineering" in heard
+        assert frames[0] == {"type": "language", "ttsLanguage": "en-US", "transcriptionLanguage": "en-US"}
+        assert state(client)["state"]["unlockedClues"] == ["french_cable", "tape4_erasure"]
+        prompt(socket, "French please")
+        speech(socket)
+        dial(socket, "2")
+        _, frames = speech(socket)
+        assert any(item.get("ttsLanguage") == "en-US" for item in frames)
+        assert state(client)["state"]["currentLanguage"] == "en-US"
+
+
+def test_viktor_confrontation_unlocks_suffix(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        dial(socket, "2")
+        speech(socket)
+        prompt(socket, "You're lying. Tape 4 was erased at 21:22.")
+        heard, _ = speech(socket)
+        assert "one nine" in heard
+        saved = state(client)["state"]
+        assert "viktor_timeline" in saved["contradictions"]
+        assert "vault_suffix" in saved["unlockedClues"]
+        assert saved["suspicion"] == 30
+
+
+def test_vault_rejects_wrong_pin_and_solves_case_on_correct_pin(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        dial(socket, "3")
+        speech(socket)
+        dial(socket, "0000")
+        heard, frames = speech(socket)
+        assert "Access denied" in heard
+        assert play_frames(frames) == ["/audio/vault_denied.wav"]
+        assert state(client)["state"]["caseSolved"] is False
+        dial(socket, "7419")
+        heard, frames = speech(socket)
+        assert play_frames(frames) == ["/audio/vault_unlock.wav"]
+        assert "Case Solved!" in heard and "Viktor Lind" in heard
+        saved = state(client)
+        assert saved["state"]["caseSolved"] is True
+        assert "blackbox_tape4" in saved["state"]["unlockedClues"]
+        clue = next(clue for clue in saved["clues"] if clue["id"] == "blackbox_tape4")
+        assert clue["unlocked"] and "21:22" in clue["description"]
+
+
+def test_vault_star_clears_hash_submits_partial_and_hash_routes_when_empty(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        dial(socket, "3")
+        speech(socket)
+        dial(socket, "00*74#")
+        assert play_frames(speech(socket)[1]) == ["/audio/vault_denied.wav"]
+        dial(socket, "001*7419")
+        assert play_frames(speech(socket)[1]) == ["/audio/vault_unlock.wav"]
+        dial(socket, "#0")
+        assert speech(socket)[0] == story.GREETINGS["0"]
+        assert state(client)["state"]["vaultBuffer"] == ""
+
+
+def test_console_receives_setup_protocol_and_state(client):
+    with client.websocket_connect("/ws/console/investigator") as console:
+        initial = console.receive_json()
+        assert initial["snapshot"]["state"]["callCount"] == 0
+        with client.websocket_connect("/ws/relay") as relay:
+            open_call(relay)
+            setup = expect_console(console, lambda msg: msg["type"] == "protocol")
+            assert setup["event"]["frame_type"] == "setup"
+            assert setup["event"]["direction"] == "inbound"
+            assert "from" not in setup["event"]["payload"]
+            live = expect_console(console, lambda msg: msg["type"] == "state")
+            assert live["snapshot"]["state"]["callCount"] == 1
+            play = expect_console(console, lambda msg: msg.get("event", {}).get("frame_type") == "play")
+            assert play["event"]["payload"]["source"] == "/audio/ring.wav"
+
+
+def test_relay_error_frame_is_logged_without_closing_socket(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        socket.send_json({"type": "error", "description": "fixture error"})
+        dial(socket, "1")
+        speech(socket)
+        assert any(event["frame_type"] == "error" for event in state(client)["protocolEvents"])
+
+
+def test_reset_clears_state_transcripts_and_protocol_events(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        prompt(socket, "radar")
+        speech(socket)
+        assert client.post("/api/session/investigator/reset").status_code == 409
+    response = client.post("/api/session/investigator/reset")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    reset = response.json()
+    assert reset["state"] == story.new_state()
+    assert reset["transcripts"] == reset["protocolEvents"] == []
+    assert all(clue["status"] == "locked" and clue["description"] is None for clue in reset["clues"])
+    with client.websocket_connect("/ws/relay") as socket:
+        assert "Welcome back" not in open_call(socket)[0]
+
+
+def test_voice_token_missing_and_configured(client, monkeypatch):
+    assert client.get("/api/twilio/token").json()["configured"] is False
+    for key, value in {"TWILIO_ACCOUNT_SID": ACCOUNT, "TWILIO_API_KEY_SID": API_KEY,
+                       "TWILIO_API_KEY_SECRET": SECRET, "TWILIO_TWIML_APP_SID": APP_SID}.items():
+        monkeypatch.setenv(key, value)
+    response = client.get("/api/twilio/token")
+    assert response.headers["Cache-Control"] == "no-store"
+    data = response.json()
+    assert data["configured"] is True
+    claims = jwt.decode(data["token"], SECRET, algorithms=["HS256"])
+    assert claims["sub"] == ACCOUNT
+    assert claims["grants"]["identity"] == data["identity"]
+    assert claims["grants"]["voice"]["outgoing"]["application_sid"] == APP_SID
+    assert 595 <= claims["exp"] - int(time()) <= 600
+
+
+def test_outbound_disabled_and_requires_authorization(client, monkeypatch):
+    assert client.post("/api/call/outbound", json={"to": PHONE}).status_code == 403
+    monkeypatch.setenv("OUTBOUND_CALL_ENABLED", "true")
+    assert client.post("/api/call/outbound", json={"to": PHONE}).status_code == 403
+    monkeypatch.setenv("OUTBOUND_API_KEY", OUTBOUND_HEADERS["X-Outbound-Key"])
+    assert client.post("/api/call/outbound", json={"to": PHONE}, headers=OUTBOUND_HEADERS).status_code == 503
+
+
+@pytest.mark.parametrize("number", ["12025550112", "+02025550112", "+1 202 555 0112", "+１２３", "+1234567890123456"])
+def test_outbound_rejects_invalid_e164(client, monkeypatch, number):
+    monkeypatch.setenv("OUTBOUND_CALL_ENABLED", "true")
+    assert not is_e164(number)
+    assert client.post("/api/call/outbound", json={"to": number}, headers=OUTBOUND_HEADERS).status_code == 422
+
+
+def test_outbound_rate_limit_per_ip_and_destination(client, monkeypatch):
+    for key, value in {
+        "OUTBOUND_CALL_ENABLED": "true", "OUTBOUND_API_KEY": OUTBOUND_HEADERS["X-Outbound-Key"],
+        "OUTBOUND_RATE_LIMIT_PER_HOUR": "1", "TWILIO_ACCOUNT_SID": ACCOUNT,
+        "TWILIO_AUTH_TOKEN": SECRET, "TWILIO_PHONE_NUMBER": OTHER,
+    }.items():
+        monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(api, "start_outbound_call", lambda to, base: calls.append((to, base)) or "CA-outbound")
+    response = client.post("/api/call/outbound", json={"to": PHONE}, headers=OUTBOUND_HEADERS)
+    assert response.status_code == 201
+    assert response.json() == {"callSid": "CA-outbound", "sessionId": client.app.state.db.identity(PHONE)}
+    limited = client.post("/api/call/outbound", json={"to": OTHER}, headers=OUTBOUND_HEADERS)
+    assert limited.status_code == 429 and int(limited.headers["Retry-After"]) > 0
+    # A different ASGI peer is still limited for the original destination.
+    other_peer = TestClient(client.app, client=("192.0.2.1", 5000))
+    assert other_peer.post("/api/call/outbound", json={"to": PHONE}, headers=OUTBOUND_HEADERS).status_code == 429
+    assert other_peer.post("/api/call/outbound", json={"to": OTHER}, headers=OUTBOUND_HEADERS).status_code == 201
+    assert calls == [(PHONE, BASE), (OTHER, BASE)]
+
+
+def test_rate_limits_atomic_under_contention(tmp_path):
+    db = Database(tmp_path / "limits.sqlite")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: db.check_rate_limits({"IP": 3, "destination": 8}, now=3601), range(24)))
+    assert sum(allowed for allowed, _ in results) == 3
+    assert db.check_rate_limits({"destination": 4}, now=3601) == (True, 0)
+    assert db.check_rate_limits({"IP": 3}, now=7200) == (True, 0)
+
+
+def test_provider_auto_and_explicit_fallback(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "auto")
+    assert llm.select_provider() == "mock"
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    assert llm.select_provider() == "gemini"
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    assert llm.select_provider() == "openai"
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    assert llm.select_provider() == "mock"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider,events", [
+    ("openai", [{"choices": [{"delta": {"content": "Radio "}}]},
+                {"choices": [{"delta": {"content": "check."}, "finish_reason": "stop"}]}]),
+    ("anthropic", [{"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Radio "}},
+                   {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "check."}},
+                   {"type": "message_stop"}]),
+    ("gemini", [{"candidates": [{"content": {"parts": [{"text": "think", "thought": True}, {"text": "Radio "}]}}]},
+                {"candidates": [{"content": {"parts": [{"text": "check."}]}, "finishReason": "STOP"}]}]),
+])
+async def test_sse_provider_streams_chunks_and_server_actions(monkeypatch, provider, events):
+    monkeypatch.setenv(llm.PROVIDERS[provider][0], "fixture")
+    body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=body))
+    actions = (story.Action("unlock_clue", "logbook_gap"),)
+    async with httpx.AsyncClient(transport=transport) as client:
+        chunks = [chunk async for chunk in llm.stream_response(
+            story.Reply("Fixture", actions), [], language="en-US", character="Maren",
+            client=client, provider=provider,
+        )]
+    assert chunks == ["Radio ", "check.", actions]
+
+
+@pytest.mark.asyncio
+async def test_provider_falls_back_to_mock_before_first_token(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    transport = httpx.MockTransport(lambda request: httpx.Response(503))
+    async with httpx.AsyncClient(transport=transport) as client:
+        chunks = [chunk async for chunk in llm.stream_response(
+            story.Reply("Station Nine."), [], language="en-US", character="Maren",
+            client=client, mock_delay=0, provider="openai",
+        )]
+    assert chunks == ["Station ", "Nine.", ()]
+
+
+def test_https_voice_signature_can_omit_explicit_port(client, monkeypatch):
+    monkeypatch.setenv("PUBLIC_BASE_URL", BASE + ":443")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    form = {"From": PHONE}
+    signature = compute_twilio_signature(SECRET, BASE + "/twiml/voice", form)
+    response = client.post("/twiml/voice", data=form, headers={"X-Twilio-Signature": signature})
+    assert response.status_code == 200
+    assert ET.fromstring(response.content).find(".//Parameter") is not None
+
+
+def test_unsigned_demo_webhook_does_not_share_configured_pstn_console(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    monkeypatch.setenv("ENFORCE_TWILIO_SIGNATURE", "false")
+    response = client.post("/twiml/voice", data={"From": PHONE})
+    assert response.status_code == 200
+    assert ET.fromstring(response.content).find(".//Parameter") is None
+
+
+def test_new_prompt_replaces_in_flight_generation(client, monkeypatch):
+    stopped = asyncio.Event()
+    regular_stream = llm.stream_response
+
+    async def controlled_stream(reply, history, **kwargs):
+        if reply.actions and reply.actions[0] == story.Action("unlock_clue", "logbook_gap"):
+            try:
+                yield "Before the distress call, "
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+            return
+        async with aclosing(regular_stream(reply, history, **kwargs)) as stream:
+            async for item in stream:
+                yield item
+
+    monkeypatch.setattr(llm, "stream_response", controlled_stream)
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        prompt(socket, "Radar")
+        assert socket.receive_json()["token"] == "Before the distress call, "
+        prompt(socket, "Manifest")
+        heard, _ = speech(socket)
+        assert stopped.is_set()
+        assert "four-ton crate" in heard
+        assert state(client)["state"]["unlockedClues"] == ["manifest_weight"]
+
+
+def test_outbound_rest_request_targets_the_voice_webhook(monkeypatch):
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", ACCOUNT)
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    monkeypatch.setenv("TWILIO_PHONE_NUMBER", OTHER)
+    requests = []
+
+    class FakeTwilioClient:
+        def __init__(self, account, token, *, http_client):
+            assert (account, token) == (ACCOUNT, SECRET)
+            self.calls = self
+
+        def create(self, **payload):
+            requests.append(payload)
+            return type("Call", (), {"sid": "CA-fixture"})()
+
+    monkeypatch.setattr(api, "Client", FakeTwilioClient)
+    assert api.start_outbound_call(PHONE, BASE) == "CA-fixture"
+    assert requests == [{"to": PHONE, "from_": OTHER, "url": BASE + "/twiml/voice", "method": "POST"}]

@@ -1,0 +1,100 @@
+import { useEffect, useState } from 'react';
+import { EvidenceBoard } from './components/EvidenceBoard';
+import { InterceptTranscript } from './components/InterceptTranscript';
+import { NauticalChart } from './components/NauticalChart';
+import { OutboundModal, ProtocolDrawer } from './components/ProtocolDrawer';
+import { SwitchboardPanel } from './components/SwitchboardPanel';
+import { useStation, type Station } from './useStation';
+
+function Header({ station, onInspect, onOutbound, inspecting }: {
+  station: Station; onInspect: () => void; onOutbound: () => void; inspecting: boolean;
+}) {
+  const { health, phase, online, snapshot } = station;
+  const [confirming, setConfirming] = useState(false);
+  const status = phase === 'ringing' ? 'Ringing' : phase === 'connected' || snapshot?.active ? 'On call'
+    : online ? 'Standby' : 'Offline';
+
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+
+  return (
+    <header className="station-header">
+      <h1>Station 9 <span>North Sea naval radio switchboard · Nov 1987</span></h1>
+      <span className="status" role="status">
+        <i className={`led ${status === 'On call' ? 'on' : status === 'Ringing' ? 'ringing' : status === 'Offline' ? 'off' : 'ready'}`} />
+        {status}
+      </span>
+      <span className="badge">Call #{snapshot?.state.callCount ?? 0}</span>
+      <span className="line-id">
+        {health?.phoneNumber ? <span className="mono">{health.phoneNumber}</span> : 'Browser simulator'}
+        {health?.voiceSdkConfigured ? ' · Twilio Voice SDK ready' : ''}
+      </span>
+      <nav>
+        <button type="button" onClick={onInspect} aria-expanded={inspecting}>Protocol Inspector</button>
+        {health?.outboundEnabled && <button type="button" onClick={onOutbound}>Outbound Call</button>}
+        <button
+          type="button"
+          className={confirming ? 'danger' : ''}
+          disabled={phase !== 'idle'}
+          onClick={() => {
+            if (!confirming) return setConfirming(true);
+            setConfirming(false);
+            void station.reset();
+          }}
+        >
+          {confirming ? 'Erase case?' : 'Reset Case'}
+        </button>
+      </nav>
+    </header>
+  );
+}
+
+export default function App() {
+  const station = useStation();
+  const [panel, setPanel] = useState<'none' | 'protocol' | 'outbound'>('none');
+  const { dial } = station;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') return setPanel('none');
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || panel !== 'none') return;
+      const target = event.target as HTMLElement;
+      if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (/^[0-3]$/.test(event.key)) dial(event.key as '0' | '1' | '2' | '3');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dial, panel]);
+
+  return (
+    <div className="app">
+      <Header
+        station={station}
+        inspecting={panel === 'protocol'}
+        onInspect={() => setPanel('protocol')}
+        onOutbound={() => setPanel('outbound')}
+      />
+      {station.notice && (
+        <div className="notice" role="alert">
+          <span>{station.notice}</span>
+          <button type="button" onClick={station.dismissNotice}>Dismiss</button>
+        </div>
+      )}
+      <main>
+        <SwitchboardPanel station={station} />
+        <div className="records">
+          <InterceptTranscript turns={station.snapshot?.transcripts ?? []} live={station.live} />
+          <div className="desk">
+            <NauticalChart clues={station.snapshot?.clues ?? []} />
+            <EvidenceBoard snapshot={station.snapshot} />
+          </div>
+        </div>
+      </main>
+      {panel === 'protocol' && <ProtocolDrawer station={station} onClose={() => setPanel('none')} />}
+      {panel === 'outbound' && <OutboundModal station={station} onClose={() => setPanel('none')} />}
+    </div>
+  );
+}

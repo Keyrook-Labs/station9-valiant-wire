@@ -1,0 +1,190 @@
+"""SQLite persistence. Each operation owns a short-lived connection."""
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .story import case_summary, new_state
+
+DEFAULT_PATH = Path(".cache/switchboard9.sqlite")
+PHONE_IN_TEXT = re.compile(r"(?<!\d)\+[1-9][0-9]{1,14}(?!\d)")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS callers (
+    caller_hash TEXT PRIMARY KEY, call_count INTEGER NOT NULL,
+    state_json TEXT NOT NULL, updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS transcripts (
+    id INTEGER PRIMARY KEY, caller_hash TEXT NOT NULL, call_sid TEXT NOT NULL,
+    turn_index INTEGER NOT NULL, role TEXT NOT NULL, extension TEXT NOT NULL,
+    text TEXT NOT NULL, interrupted_tail TEXT, language TEXT NOT NULL,
+    latency_ms INTEGER, created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS transcripts_caller ON transcripts(caller_hash, id);
+CREATE TABLE IF NOT EXISTS protocol_events (
+    id INTEGER PRIMARY KEY, caller_hash TEXT NOT NULL, direction TEXT NOT NULL,
+    frame_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS protocol_caller ON protocol_events(caller_hash, id);
+CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rate_window ON rate_limits(window_start);
+CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+def hash_caller(number: str, salt: str) -> str:
+    return hashlib.sha256(f"{salt}\0{number}".encode()).hexdigest()
+
+
+def redact(text: str) -> str:
+    return PHONE_IN_TEXT.sub("[phone]", text)
+
+
+def redact_payload(value):
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {redact(key): redact_payload(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_payload(item) for item in value]
+    return value
+
+
+class Database:
+    def __init__(self, path: str | Path | None = None, *, salt: str | None = None):
+        self.path = Path(path or os.getenv("SWITCHBOARD_DB_PATH") or DEFAULT_PATH)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600)
+        os.close(fd)
+        with self.connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(SCHEMA)
+            if salt is None:
+                conn.execute("INSERT OR IGNORE INTO metadata VALUES ('caller_salt', ?)",
+                             (secrets.token_hex(32),))
+                salt = conn.execute("SELECT value FROM metadata WHERE key='caller_salt'").fetchone()[0]
+        self.salt = salt
+
+    @contextmanager
+    def connect(self):
+        conn = sqlite3.connect(self.path, timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def identity(self, value: str, namespace: str = "phone") -> str:
+        return hash_caller(f"{namespace}\0{value}", self.salt)
+
+    @staticmethod
+    def _load(conn, caller_hash: str) -> dict:
+        row = conn.execute("SELECT state_json FROM callers WHERE caller_hash=?", (caller_hash,)).fetchone()
+        return new_state() | (json.loads(row["state_json"]) if row else {})
+
+    def load_state(self, caller_hash: str) -> dict:
+        with self.connect() as conn:
+            return self._load(conn, caller_hash)
+
+    @staticmethod
+    def _save(conn, caller_hash: str, state: dict) -> None:
+        conn.execute("""
+            INSERT INTO callers VALUES (?, ?, ?, ?)
+            ON CONFLICT(caller_hash) DO UPDATE SET
+                call_count=excluded.call_count, state_json=excluded.state_json, updated_at=excluded.updated_at
+        """, (caller_hash, state["callCount"], json.dumps(state, ensure_ascii=False), time.time()))
+
+    def start_call(self, caller_hash: str) -> dict:
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            state = self._load(conn, caller_hash)
+            if state["callCount"]:
+                state["previousCallSummary"] = case_summary(state)
+            state.update(activeExtension="0", currentLanguage="en-US", vaultBuffer="")
+            state["callCount"] += 1
+            self._save(conn, caller_hash, state)
+            return state
+
+    def save_state(self, caller_hash: str, state: dict) -> None:
+        with self.connect() as conn:
+            self._save(conn, caller_hash, state)
+
+    def append_turn(self, caller_hash: str, call_sid: str, turn_index: int, role: str,
+                    extension: str, text: str, language: str, latency_ms: int | None = None) -> dict:
+        with self.connect() as conn:
+            row = conn.execute("""
+                INSERT INTO transcripts
+                    (caller_hash, call_sid, turn_index, role, extension, text, language, latency_ms, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
+            """, (caller_hash, redact(call_sid), turn_index, role, extension, redact(text),
+                  language, latency_ms, time.time())).fetchone()
+            return dict(row)
+
+    def update_turn(self, caller_hash: str, turn_id: int, text: str, tail: str | None = None) -> None:
+        with self.connect() as conn:
+            conn.execute("""
+                UPDATE transcripts SET text=?, interrupted_tail=?
+                WHERE id=? AND caller_hash=? AND role='assistant'
+            """, (redact(text), redact(tail) if tail is not None else None, turn_id, caller_hash))
+
+    def log_frame(self, caller_hash: str, direction: str, frame: dict) -> dict:
+        payload = redact_payload(frame)
+        created_at = time.time()
+        with self.connect() as conn:
+            cursor = conn.execute("""
+                INSERT INTO protocol_events (caller_hash, direction, frame_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+            """, (caller_hash, direction, payload["type"], json.dumps(payload, ensure_ascii=False), created_at))
+            return dict(id=cursor.lastrowid, direction=direction, frame_type=payload["type"],
+                        payload=payload, created_at=created_at)
+
+    def snapshot(self, caller_hash: str) -> tuple[dict, list[dict], list[dict]]:
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            state = self._load(conn, caller_hash)
+            turns = [dict(row) for row in reversed(conn.execute("""
+                SELECT * FROM transcripts WHERE caller_hash=? ORDER BY id DESC LIMIT 100
+            """, (caller_hash,)).fetchall())]
+            events = [dict(row) for row in reversed(conn.execute("""
+                SELECT id, direction, frame_type, payload_json, created_at FROM protocol_events
+                WHERE caller_hash=? ORDER BY id DESC LIMIT 100
+            """, (caller_hash,)).fetchall())]
+        for event in events:
+            event["payload"] = json.loads(event.pop("payload_json"))
+        return state, turns, events
+
+    def reset_session(self, caller_hash: str) -> None:
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM transcripts WHERE caller_hash=?", (caller_hash,))
+            conn.execute("DELETE FROM protocol_events WHERE caller_hash=?", (caller_hash,))
+            conn.execute("DELETE FROM callers WHERE caller_hash=?", (caller_hash,))
+
+    def check_rate_limits(self, limits: dict[str, int], *, seconds: int = 3600,
+                          now: int | None = None) -> tuple[bool, int]:
+        """Reserve all budgets together using a fixed UTC window."""
+        now = int(time.time()) if now is None else now
+        window = now - now % seconds
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for key, limit in limits.items():
+                row = conn.execute("SELECT count, window_start FROM rate_limits WHERE key=?", (key,)).fetchone()
+                if limit <= 0 or (row and row["window_start"] == window and row["count"] >= limit):
+                    return False, window + seconds - now
+            conn.executemany("""
+                INSERT INTO rate_limits VALUES (?, 1, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    count=CASE WHEN window_start=excluded.window_start THEN count+1 ELSE 1 END,
+                    window_start=excluded.window_start
+            """, [(key, window) for key in limits])
+            conn.execute("DELETE FROM rate_limits WHERE window_start < ?", (window - seconds,))
+            return True, 0

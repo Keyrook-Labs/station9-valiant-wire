@@ -1,0 +1,38 @@
+# Switchboard 9 — System Architecture
+
+## 1. Twilio Voice Stack
+
+Switchboard 9 uses **Twilio ConversationRelay** as the real-time voice transport, paired with optional **Twilio Voice JavaScript SDK** (WebRTC browser calls) and **Twilio REST API** (rate-limited outbound callback):
+
+1. **Inbound Call / WebRTC Webhook (`POST /twiml/voice`):**
+   - Validates `X-Twilio-Signature` using exact HMAC-SHA1 over URL + sorted POST form parameters (`hmac.compare_digest`).
+   - Returns `<Response><Connect><ConversationRelay url="wss://.../ws/relay" dtmfDetection="true" interruptible="true" ...>` with both `en-US` and `fr-FR` `<Language>` profiles pre-registered and a salted SHA-256 `callerSession` parameter.
+2. **Real-Time ConversationRelay WebSocket (`WS /ws/relay`):**
+   - Validates WebSocket `X-Twilio-Signature` on Twilio connections and origin checks on local simulator connections.
+   - **Inbound frames handled:** `setup`, `prompt`, `dtmf`, `interrupt`, `error`, `info`.
+   - **Outbound frames emitted:**
+     - `{ "type": "text", "token": "...", "last": false | true }` — low-latency streamed LLM/story chunks.
+     - `{ "type": "play", "source": "https://.../audio/<cue>.wav", "loop": 1, "interruptible": true }` — procedural analog sound effects (`ring.wav`, `patch_click.wav`, `radio_static.wav`, `vault_unlock.wav`, `vault_denied.wav`).
+     - `{ "type": "language", "ttsLanguage": "fr-FR" | "en-US", "transcriptionLanguage": "fr-FR" | "en-US", ... }` — live mid-call voice & STT language switching when Dr. Henri Moreau quotes French cables or responds in French.
+
+## 2. Exact Barge-In Rollback State Machine
+
+When Twilio detects caller speech over NPC audio, it emits:
+```json
+{
+  "type": "interrupt",
+  "utteranceUntilInterrupt": "Who gave you that timestamp? I said I was at the pier. That doesn't mean I",
+  "durationUntilInterruptMs": 4933
+}
+```
+Switchboard 9 executes four atomic steps:
+1. Cancels the active async LLM streaming task immediately (`stop_generation()`).
+2. Truncates the latest assistant turn in both in-memory LLM history and SQLite `transcripts` strictly to `utteranceUntilInterrupt`, storing the unheard remainder in `interrupted_tail`.
+3. If the caller interrupted Harbor Chief **Viktor Lind** (`Ext 2`), raises suspicion (`+20`), records the `viktor_timeline` contradiction, and surfaces his slip (`vault_suffix`: `19`).
+4. Publishes a `rollback` event over `WS /ws/console/{session_id}` so the Intercept Console strikes through the unspoken tail live.
+
+## 3. Data & Security Boundaries
+
+- **Privacy-preserving persistence (`server/db.py`):** SQLite in WAL mode stores caller progression keyed only by salted SHA-256 hashes — raw E.164 numbers are never persisted in plaintext, and numbers in transcripts/protocol logs are redacted.
+- **Anti-fraud outbound protection (`server/twilio_security.py`):** `POST /api/call/outbound` defaults to disabled (`OUTBOUND_CALL_ENABLED=false`), requires `X-Outbound-Key` (`OUTBOUND_API_KEY`), validates strict E.164 format, and enforces atomic SQLite per-IP, per-destination, and global hourly limits.
+- **No-store API headers & loopback CORS:** All `/api/*` responses include `Cache-Control: no-store`.
