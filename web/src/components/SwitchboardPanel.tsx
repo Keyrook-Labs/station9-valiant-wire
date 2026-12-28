@@ -155,7 +155,7 @@ function PatchBay({ active, live, onPatch }: { active: Extension; live: boolean;
         >
           <i className={`jewel${active === item.id && live ? ' lit' : ''}`} />
           <span className="engraved">EXT {item.id}</span>
-          <span className="jack-sub">{item.plate}{item.note ? <em>·{item.note}</em> : null}</span>
+          <span className="jack-sub">{item.plate}{item.note ? <em>{item.note}</em> : null}</span>
           <span className="socket" data-socket />
         </button>
       ))}

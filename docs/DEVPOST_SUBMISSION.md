@@ -39,7 +39,7 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 - **Press 2** for Viktor Lind, the harbor chief engineer, whose alibi breaks if you cut him off or confront him with the right timestamp.
 - **Press 3** for the tape vault. Combine two clues into a four-digit code and enter it on your keypad.
 
-Call back and the station remembers your clues and picks up where you left off. A companion web console shows the patch bay, a reel-to-reel tape deck that follows the live call, the intercept log, sea chart, evidence ledger and raw protocol frames. Four hardware cells prove the safe code digit by digit, and the Case Dossier files the whole inquiry as a typed 1987 incident report you can print.
+Call back and the station remembers your clues and picks up where you left off. A companion web console shows the patch bay, a reel-to-reel tape deck that follows the live call, the intercept log, sea chart, evidence ledger and raw protocol frames. Four hardware cells prove the safe code digit by digit, and the Case Dossier files the whole inquiry as a typed 1987 incident report you can print. The Protocol Inspector exports the call as a redacted JSON wire log.
 
 It is for people who like detective games and audio drama, and needs nothing but a phone.
 
@@ -58,7 +58,7 @@ Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for c
 
 ## Challenges we ran into
 
-**Interruptions.** When a caller cuts a character off, the model's history must not contain words the caller never heard. On Twilio's `interrupt` frame the server cancels generation, truncates that turn in memory and in SQLite to `utteranceUntilInterrupt`, stores the unheard tail separately, and strikes it through on the console. Cutting off Viktor also counts as evidence.
+**Interruptions.** When a caller cuts a character off, the model's history must not contain words the caller never heard. On Twilio's `interrupt` frame the server cancels generation, truncates that turn in memory and in SQLite to `utteranceUntilInterrupt`, stores the unheard tail separately, and strikes it through on the console. Cutting off Viktor also counts as evidence. The reel digits he lets slip are filed only by the line that says them, so the cut-in alone cannot light them.
 
 **Keeping the model out of the plot.** Clues come from server-side story actions, never from parsing model output.
 
@@ -72,10 +72,12 @@ Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for c
 - Evidence is cross-linked: click a clue and its chart pin pulses while the intercept scrolls to the line that revealed it. The contradiction stamp lays Viktor's 21:30 alibi beside the 21:22 wipe.
 - The Protocol Inspector reads out time to first token, barge-in rollbacks, language switches, DTMF keys and whether the call's Twilio signature was verified.
 - `?demo=1` plays the whole case in under 30 seconds on a throwaway session, for judges without a phone.
-- **Lock proofs (v1.4).** Each digit of the vault code lights only when the intercept that proves it is on file, with its exhibit number and source channel. Clicking a digit lights the matching clue card, chart pin and transcript line.
+- **Lock proofs (v1.4, tightened in v1.5).** Each digit of the vault code lights only once a line on the wire intercept says it, and shows its exhibit number and source channel. Clicking a digit lights the matching clue card, chart pin and transcript line.
 - **Declassified case dossier (v1.4).** A typed Royal Navy / HM Coastguard report with the 8-minute timeline contradiction, all four digit proofs with their quotes, and ConversationRelay figures (channels patched, barge-ins, DTMF digits, wire time, signature status). It prints on one A4 page or copies as text, and shows nothing the player has not unlocked.
 - **Case beat rail (v1.4).** Judges can jump to any of five milestones. Each jump replays real relay frames on a throwaway case and leaves the call open to take over.
-- 129 automated tests (53 backend, 76 frontend) cover signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions, the guided replay script, evidence cross-links, inspector telemetry, digit provenance, the dossier and the beat jumps.
+- **Wire log export (v1.5).** One button saves the call's ConversationRelay control frames, the order clues were unlocked, the contradiction proof and every channel patch as `station9.audit/v1` JSON, with phone numbers and Twilio and LLM credentials masked.
+- **Fits a phone (v1.5).** The console has no sideways scroll at 390px.
+- 153 automated tests (67 backend, 86 frontend) cover signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions, the guided replay script, evidence cross-links, inspector telemetry, digit provenance, the dossier, the beat jumps and the audit export's schema and redaction.
 
 ## What we learned
 
@@ -126,8 +128,8 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 >
 > **2. Browser, through Twilio (Voice JS SDK).** `<Delete this block if not configured.>` Open `https://<host>/`, press **Via Twilio**, allow the microphone, and use the on-screen keypad. The console does not follow this call without an operator key, and each browser call starts a new case.
 >
-> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session in under 30 seconds: French switch, a CUT IN rollback on Viktor, and the vault code. Click anywhere to hear the switchboard sounds. Then click any clue, chart pin or lock proof digit to jump to the line that revealed it, the CONTRADICTION stamp to compare the two timestamps, and **Case Dossier** for the printable report.
-> To see one moment only, press a key on the case beat rail under the intercept head (Standby, Harbour Check, Lighthouse Signal, Contradiction Caught, Safe 7-4-1-9 Open).
+> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session in under 30 seconds: French switch, a CUT IN rollback on Viktor, and the vault code. Click anywhere to hear the switchboard sounds. Then click any clue, chart pin or lock proof digit to jump to the line that revealed it, the CONTRADICTION stamp to compare the two timestamps, **Case Dossier** for the printable report, and **Protocol Inspector → Export Wire Log (.json)** for the redacted evidence file.
+> To see one moment only, press a key on the case beat rail under the intercept head (Standby, Harbour Check, Lighthouse Signal, Contradiction Caught, Vault Opened).
 >
 > **4. Browser simulator (no phone).** Open `https://<host>/`, press **Pick Up**, then type, use **Hold to Talk** (where the browser supports speech recognition), or click the **Field notes** lines. **CUT IN** interrupts a character. **Protocol Inspector** shows every frame. This path does not use Twilio.
 
@@ -137,6 +139,7 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 > - Phone numbers are stored only as salted SHA-256 hashes and redacted from stored transcripts and protocol logs. Speech is processed by Twilio and, if a model is configured, the LLM provider.
 > - Outbound calling is disabled by default. When enabled it requires a secret key, strict E.164 input, and SQLite-backed per-IP, per-destination and global hourly limits.
 > - The operator view of live calls requires a separate console key.
+> - The wire log export masks phone numbers and Twilio and LLM credentials, carries only known fields of control frames, and replaces the session id with a case reference. It is readable by whoever holds the case's session id, like the console itself.
 > - Twilio and LLM keys are host secrets, not in the repository or image.
 > - Known limits: origin headers can be forged outside a browser, so the simulator socket and the unauthenticated Voice SDK token endpoint can be used to consume credit. We bound this with `<LLM spending limit>` and a Twilio usage alert.
 

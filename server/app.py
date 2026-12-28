@@ -21,6 +21,7 @@ from twilio.http.http_client import TwilioHttpClient
 from twilio.rest import Client
 from requests import RequestException
 
+from .audit import build_audit
 from .db import Database
 from .llm import select_provider
 from .relay import ConsoleLiveHub, RelaySession, SESSION_ID, resolve_session, serve_console, snapshot
@@ -33,7 +34,7 @@ from .twilio_security import (
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 LOCAL_ORIGIN = r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?"
 MAX_FORM = 32_768
 
@@ -213,6 +214,11 @@ def create_app() -> FastAPI:
     @app.get("/api/state/{session_id}")
     async def state(session_id: str):
         return snapshot(app.state.db, app.state.hub, session_hash(session_id))
+
+    @app.get("/api/cases/{case_id}/audit")
+    async def audit(case_id: str):
+        caller_hash = session_hash(case_id)
+        return build_audit(app.state.db, caller_hash, active=caller_hash in app.state.hub.active, version=VERSION)
 
     @app.post("/api/session/{session_id}/reset")
     async def reset(session_id: str, request: Request):

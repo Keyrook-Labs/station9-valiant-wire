@@ -165,6 +165,16 @@ class RelaySession:
     def persist_state(self) -> None:
         self.db.save_state(self.caller_hash, self.state)
 
+    def file(self, actions: tuple[story.Action, ...], *, via: str, turn_id: int | None = None) -> None:
+        """Applies story actions and logs each clue or contradiction they add, for the audit export."""
+        clues, contradictions = set(self.state["unlockedClues"]), set(self.state["contradictions"])
+        story.apply_actions(self.state, actions)
+        added = ([("clue", ref) for ref in self.state["unlockedClues"] if ref not in clues]
+                 + [("contradiction", ref) for ref in self.state["contradictions"] if ref not in contradictions])
+        for kind, ref in added:
+            self.db.log_case(self.caller_hash, self.state["callCount"], kind, ref, via, turn_id=turn_id)
+        self.persist_state()
+
     def append_turn(self, role: str, extension: str, text: str, language: str, ttft: int | None = None) -> dict:
         self.turn_index += 1
         row = self.db.append_turn(self.caller_hash, self.call_sid, self.turn_index, role,
@@ -205,6 +215,7 @@ class RelaySession:
             self.assistant_turns.pop(0)
         ttft = None
         actions = ()
+        completed = False
         try:
             async with aclosing(llm.stream_response(
                 reply, self.history, client=self.client, language=language,
@@ -219,13 +230,15 @@ class RelaySession:
                         ttft = round((perf_counter() - started) * 1000)
                     await self.send({"type": "text", "token": item, "last": False})
                     turn.text += item
-            # Commit before emitting the end marker so readers can immediately fetch final state.
-            story.apply_actions(self.state, actions)
-            self.persist_state()
+            completed = True
         finally:
             if turn.text:
                 row = self.append_turn("assistant", extension, turn.text, language, ttft)
                 turn.row_id = row["id"]
+            # A clue is filed once its line is on the transcript, and before the end marker goes out
+            # so readers can immediately fetch final state. A cancelled reply files nothing.
+            if completed:
+                self.file(actions, via="reply", turn_id=turn.row_id)
             self.broadcast()
         await self.send({"type": "text", "token": "", "last": True})
 
@@ -239,10 +252,12 @@ class RelaySession:
             with suppress(asyncio.CancelledError, WebSocketDisconnect, OSError):
                 await task
 
-    async def patch(self, extension: str) -> None:
+    async def patch(self, extension: str, *, via: str) -> None:
         self.transfer_armed = False
+        previous = self.state["activeExtension"]
         self.state.update(activeExtension=extension, vaultBuffer="")
         self.persist_state()
+        self.db.log_case(self.caller_hash, self.state["callCount"], "patch", extension, via, previous=previous)
         await self.play("/audio/patch_click.wav")
         await self.language("en-US", refresh_voice=True)
         self.start_generation(self.speak(story.greeting(extension)))
@@ -280,6 +295,7 @@ class RelaySession:
         # The handshake result is stamped on the logged frame so the inspector reports it from the wire.
         self.log_frame("inbound", {"type": "setup", "callSid": call_sid, "sessionId": caller_hash,
                                    "signatureVerified": self.twilio})
+        self.db.log_case(caller_hash, self.state["callCount"], "patch", "0", "setup")
         self.broadcast()
         self.start_generation(self.open_call())
         return True
@@ -310,7 +326,7 @@ class RelaySession:
                     break
             if target.extension == "2":
                 self.viktor_interrupted = True
-                story.apply_actions(self.state, story.viktor_contradiction(interrupted=True))
+                self.file(story.viktor_contradiction(interrupted=True), via="barge_in", turn_id=target.row_id)
             rollback = dict(turnId=target.row_id, spokenPrefix=redact(spoken), interruptedTail=redact(tail))
         self.persist_state()
         self.hub.publish(self.caller_hash, "rollback", rollback=rollback,
@@ -323,19 +339,18 @@ class RelaySession:
         self.state["vaultBuffer"] = ""
         reply = story.vault_reply(code)
         # A keypad submission is an immediate game action, even if audio is interrupted.
-        story.apply_actions(self.state, reply.actions)
-        self.persist_state()
+        self.file(reply.actions, via="dtmf")
         self.start_generation(self.speak(reply))
 
     async def dtmf(self, digit: str) -> None:
         if self.transfer_armed:
             self.transfer_armed = False
             if digit in story.CHARACTERS:
-                await self.patch(digit)
+                await self.patch(digit, via="dtmf")
                 return
         if self.state["activeExtension"] != "3":
             if digit in story.CHARACTERS:
-                await self.patch(digit)
+                await self.patch(digit, via="dtmf")
             elif digit == "#":
                 self.transfer_armed = True
             return
@@ -374,7 +389,7 @@ class RelaySession:
                 self.append_turn("user", extension, prompt, lang or self.state["currentLanguage"])
                 target = story.transfer_target(prompt)
                 if target is not None:
-                    await self.patch(target)
+                    await self.patch(target, via="voice")
                 else:
                     reply = story.mock_respond(prompt, self.state, language=lang,
                                                interrupted=extension == "2" and self.viktor_interrupted)

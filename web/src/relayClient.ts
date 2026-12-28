@@ -1,6 +1,7 @@
 import type { Call, Device } from '@twilio/voice-sdk';
 import type {
-  ConsoleMessage, DtmfKey, Health, OutboundResult, RelayClientFrame, RelayServerFrame, Snapshot, VoiceToken,
+  AuditLog, ConsoleMessage, DtmfKey, Health, OutboundResult, RelayClientFrame, RelayServerFrame, Snapshot,
+  VoiceToken,
 } from './types';
 
 export const SESSION_KEY = 'station9.sessionId';
@@ -157,6 +158,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<Health>('/api/health'),
   state: (sessionId: string) => request<Snapshot>(`/api/state/${encodeURIComponent(sessionId)}`),
+  audit: (caseId: string) => request<AuditLog>(`/api/cases/${encodeURIComponent(caseId)}/audit`),
   reset: (sessionId: string) =>
     request<Snapshot>(`/api/session/${encodeURIComponent(sessionId)}/reset`, { method: 'POST' }),
   token: () => request<VoiceToken>('/api/twilio/token'),

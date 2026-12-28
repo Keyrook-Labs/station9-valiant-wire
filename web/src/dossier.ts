@@ -87,9 +87,7 @@ function proofRow(proof: DigitProof, snapshot: Snapshot | null): ProofRow {
   }
   const name = snapshot?.characters[extension]?.name ?? proof.witness;
   const source = [`${proof.exhibit} · EXT ${extension} ${name}`, ...(turn ? [utcStamp(turn.created_at)] : [])].join(' · ');
-  const note = !quote ? 'On file. The line stating it is not yet on the wire.'
-    : heard ? '' : 'Cut off before the caller heard it.';
-  return { ...row, source, quote, note };
+  return { ...row, source, quote, note: heard ? '' : 'Cut off before the caller heard it.' };
 }
 
 function transport(calls: number, verified: number): string {

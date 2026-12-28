@@ -1,0 +1,89 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AUDIT_SCHEMA, auditFileName, downloadJson, exportWireLog } from './auditExport';
+import { caseSnapshot } from './caseFixture';
+import { ProtocolDrawer } from './components/ProtocolDrawer';
+import { api } from './relayClient';
+import type { AuditLog, Snapshot } from './types';
+import type { Station } from './useStation';
+
+const AUDIT = {
+  schema: 'station9.audit/v1',
+  generatedAt: '2026-12-29T05:10:42.123Z',
+  case: { ref: 'case-1a2b3c4d5e6f' },
+  frames: [{ seq: 1, type: 'setup', payload: {} }],
+} as unknown as AuditLog;
+const NAME = 'station9-wire-log-case-1a2b3c4d5e6f-20261229T051042Z.json';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('wire log export', () => {
+  it('names the file after the case reference and the server export time', () => {
+    expect(auditFileName(AUDIT)).toBe(NAME);
+  });
+
+  it('requests the audit for the case on screen', async () => {
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => AUDIT }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(api.audit('demo-1a2b/..')).resolves.toBe(AUDIT);
+    expect(fetch).toHaveBeenCalledWith('/api/cases/demo-1a2b%2F../audit', undefined);
+  });
+
+  it('saves what the server returned, as readable JSON', async () => {
+    const fetchAudit = vi.fn(async () => AUDIT);
+    const save = vi.fn();
+    await expect(exportWireLog('abc', { fetchAudit, save })).resolves.toBe(NAME);
+    expect(fetchAudit).toHaveBeenCalledWith('abc');
+    const [name, text] = save.mock.calls[0];
+    expect(name).toBe(NAME);
+    expect(JSON.parse(text)).toEqual(AUDIT);
+    expect(text).toContain(`\n  "schema": "${AUDIT_SCHEMA}",\n`);
+  });
+
+  it('saves nothing when the request fails or the answer is not an audit', async () => {
+    const save = vi.fn();
+    const failing = async () => { throw new Error('Unknown session.'); };
+    await expect(exportWireLog('abc', { fetchAudit: failing, save })).rejects.toThrow('Unknown session.');
+    const stranger = async () => ({ detail: 'nope' }) as unknown as AuditLog;
+    await expect(exportWireLog('abc', { fetchAudit: stranger, save })).rejects.toThrow('not return a Station 9 audit');
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('downloads through a temporary link and releases the blob afterwards', async () => {
+    vi.useFakeTimers();
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      blobs.push(blob as Blob);
+      return 'blob:wire-log';
+    });
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const link = { href: '', download: '', click: vi.fn(), remove: vi.fn() };
+    const append = vi.fn();
+    downloadJson(NAME, '{"a":1}', { createElement: () => link, body: { append } } as unknown as Document);
+    expect(link).toMatchObject({ href: 'blob:wire-log', download: NAME });
+    expect(append).toHaveBeenCalledWith(link);
+    expect(link.click).toHaveBeenCalledOnce();
+    expect(link.remove).toHaveBeenCalledOnce();
+    expect(blobs[0].type).toBe('application/json');
+    await expect(blobs[0].text()).resolves.toBe('{"a":1}');
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(revoke).toHaveBeenCalledWith('blob:wire-log');
+  });
+
+  it('sits in the Protocol Inspector, and waits for a case', () => {
+    const drawer = (snapshot: Snapshot | null) => renderToStaticMarkup(createElement(ProtocolDrawer, {
+      station: { snapshot, events: [], health: null, operator: 'off' } as unknown as Station,
+      onClose: () => undefined,
+    }));
+    const button = (html: string) => html.match(/<button[^>]*>Export Wire Log \(\.json\)<\/button>/)?.[0];
+    expect(button(drawer(caseSnapshot([])))).toBeDefined();
+    expect(button(drawer(caseSnapshot([])))).not.toContain('disabled');
+    expect(button(drawer(null))).toContain('disabled=""');
+  });
+});

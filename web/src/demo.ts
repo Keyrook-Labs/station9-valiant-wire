@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CONTRADICTION } from './investigation';
 import type { CaseState, DtmfKey, Snapshot } from './types';
 import { demoSessionId, type Station } from './useStation';
 
@@ -147,12 +148,14 @@ export function useDemo(station: Station, autoplay: boolean, onArrive?: (beat: B
           await until(() => now().heardMs() >= VIKTOR_CUT_MS);
           now().interrupt();
         }
-        await until(() => unlocked(now().snapshot, 'viktor_alibi', 'vault_suffix')
+        await until(() => unlocked(now().snapshot, 'viktor_alibi')
+          && (now().snapshot?.state.contradictions.includes(CONTRADICTION) ?? false)
           && (now().snapshot?.transcripts.some((turn) => turn.interrupted_tail) ?? false));
         await pause(dwell(1600));
         since = mark();
         now().say(DEMO_LINES.confront);
-        await settle(since, 1, () => true, 2800);
+        // Viktor lets the reel digits slip in this answer, not on the cut.
+        await settle(since, 1, () => unlocked(now().snapshot, 'vault_suffix'), 2800);
       },
       safe: async () => {
         let since = mark();

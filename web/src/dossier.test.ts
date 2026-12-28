@@ -33,14 +33,13 @@ describe('incident dossier, case in progress', () => {
 
   it('holds the contradiction unverified until both accounts are on file', () => {
     // Cutting Viktor off records the contradiction before Moreau has given the wipe time.
-    const early = buildDossier(caseSnapshot(['viktor_alibi', 'vault_suffix'], {
+    const early = buildDossier(caseSnapshot(['viktor_alibi'], {
       contradictions: ['viktor_timeline'], turns: [ALIBI],
     }), NOW);
     expect(early.timeline).toMatchObject({ verified: false, heading: 'TIMELINE CONTRADICTION · UNVERIFIED', times: null });
     expect(early.timeline.entries.map((entry) => entry.at)).toEqual(['21:30 UTC']);
-    expect(early.proofs[2]).toMatchObject({
-      digit: '1', quote: null, note: 'On file. The line stating it is not yet on the wire.',
-    });
+    expect(early.proofs.slice(2).map(({ digit, quote, note }) => [digit, quote, note]))
+      .toEqual(Array(2).fill([null, null, 'SEALED. No intercept on file.']));
   });
 });
 

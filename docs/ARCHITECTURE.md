@@ -30,7 +30,7 @@ When Twilio detects caller speech over NPC audio, it emits:
 The server executes four atomic steps:
 1. Cancels the active async LLM streaming task immediately (`stop_generation()`).
 2. Truncates the latest assistant turn in both in-memory LLM history and SQLite `transcripts` strictly to `utteranceUntilInterrupt`, storing the unheard remainder in `interrupted_tail`.
-3. If the caller interrupted Harbor Chief **Viktor Lind** (`Ext 2`), raises suspicion (`+20`), records the `viktor_timeline` contradiction, and surfaces his slip (`vault_suffix`: `19`).
+3. If the caller interrupted Harbor Chief **Viktor Lind** (`Ext 2`), raises suspicion (`+20`) and records the `viktor_timeline` contradiction. His slip (`vault_suffix`: `19`) is not filed here. Only the reply that says "one nine" files it, once that line is in the transcript, so the console never lights a digit the wire does not carry.
 4. Publishes a `rollback` event over `WS /ws/console/{session_id}` so the Intercept Console strikes through the unspoken tail live.
 
 ## 3. Console Tape Deck on Live Calls
@@ -47,10 +47,26 @@ Phone and WebRTC audio never passes through the console browser, so the tape dec
 
 Inbound frames do not move the deck. A browser simulator call drives the deck from its own audio instead.
 
-The Protocol Inspector's telemetry reads the same feed (`web/src/telemetry.ts`). The server stamps each logged `setup` frame with `signatureVerified`, the result of the WebSocket HMAC check, and a console snapshot carries the latest 100 frames plus the latest 200 non-`text` frames, so call setup, keys and language switches survive a long token stream. Time to first token and rolled-back text come from the saved replies.
+The Protocol Inspector's telemetry reads the same feed (`web/src/telemetry.ts`). The server stamps each logged `setup` frame with `signatureVerified`, the result of the WebSocket HMAC check, and a console snapshot carries the latest 100 transcript turns plus any older line that filed a clue, and the latest 100 frames plus the latest 200 non-`text` frames, so call setup, keys and language switches survive a long token stream. Time to first token and rolled-back text come from the saved replies.
 
 ## 4. Data & Security Boundaries
 
 - **Privacy-preserving persistence (`server/db.py`):** SQLite in WAL mode stores caller progression keyed only by salted SHA-256 hashes — raw E.164 numbers are never persisted in plaintext, and numbers in transcripts/protocol logs are redacted.
 - **Anti-fraud outbound protection (`server/twilio_security.py`):** `POST /api/call/outbound` defaults to disabled (`OUTBOUND_CALL_ENABLED=false`), requires `X-Outbound-Key` (`OUTBOUND_API_KEY`), validates strict E.164 format, and enforces atomic SQLite per-IP, per-destination, and global hourly limits.
 - **No-store API headers & loopback CORS:** All `/api/*` responses include `Cache-Control: no-store`.
+
+## 5. Wire Log Export (`station9.audit/v1`)
+
+`GET /api/cases/{case_id}/audit` (`server/audit.py`) returns one case as JSON. The Protocol Inspector's **Export Wire Log (.json)** button downloads it. `case_id` is the same id `/api/state/{id}` takes, and access is the same: whoever holds the id can read the case.
+
+| Section | Contents |
+|---|---|
+| `case`, `wire` | State of the case, call count, wire time, DTMF keys and a count of every frame type |
+| `frames` | The latest 2,000 `setup`, `prompt`, `interrupt`, `language`, `dtmf` and `end` frames. Station 9 sends no `end` message, so `end` marks the socket close (`wireType: "disconnect"`). `text` and `play` frames are counted, not listed |
+| `clueProgression` | Unlocked clues in order, with time, call number and the transcript line that filed each |
+| `contradiction` | How it broke (`barge_in` or `confrontation`), both accounts once on file, and the 8-minute overlap |
+| `channelPatches` | Every extension patch: from, to, and whether by setup, keypad or voice |
+
+Clue, contradiction and patch times come from the `case_log` table, written as each happens. A case saved before v1.5 has no log, so its times are `null` and its patch list starts at the next call.
+
+**Redaction.** Each frame type has an allowlist of payload fields, so anything else a client puts on a frame is left out. Strings are then scrubbed of the configured secrets' values, Twilio SIDs and tokens, OpenAI, Anthropic and Google key shapes, JWTs and `Bearer` headers, and phone numbers written in E.164, spaced, dashed or as digit words. The session id and caller hash, which would open the case, are replaced by a `case-…` reference. Pattern matching cannot catch every way of saying a number, so read a file before publishing it.

@@ -55,8 +55,8 @@ VO at 0:40: "Seventy-four. Remember it."
 |---|---|---|---|
 | 0:45 | **Press `2`.** Cord swings to VIKTOR | — | "I was at Pier Two until twenty-one thirty, checking the winch relays, and—" |
 | 0:54 | Talk over him | "You're lying! Tape Four was wiped at twenty-one twenty-two." | Audio stops mid-sentence. Reels jolt back, VU needle pegs red |
-| 1:00 | Zoom on intercept log | — | Red strikethrough and **ROLLED BACK** |
-| 1:05 | Let him answer. If silent, ask "What was that?" | | "You cut me off. Let me finish… The backup reel ends in one nine." |
+| 1:00 | Zoom on intercept log, then the lock proofs | — | Red strikethrough and **ROLLED BACK**. `D3` and `D4` stay **SEALED**: he has not said the digits yet |
+| 1:05 | Let him answer. If silent, ask "What was that?" | | "You cut me off. Let me finish… The backup reel ends in one nine." `D3` and `D4` warm up as soon as his line prints, several seconds before the voice reaches the digits |
 | 1:17 | Zoom on case ledger | — | **CONTRADICTION** `viktor_timeline`, chart label `REEL ··19`, lock proofs 4/4 (`D3`, `D4`: 1, 9, `EX-06`) |
 
 VO at 1:00: "The server keeps only what I actually heard. He can't remember saying the rest."
@@ -95,12 +95,13 @@ Do not show the console key or your phone number. Blur the `sessionId` if you wi
 | `docs/architecture.svg`, full frame | "One FastAPI process. Twilio ConversationRelay handles speech both ways over a signed WebSocket. The server owns the story, the model only voices it, and SQLite keeps the case." |
 | End card: **Station 9: Valiant Wire**, phone number, repo URL, `Track 2 · The Voice-First NPC` | "Station Nine is on the line. Call it." |
 
-## v1.4 extras for retakes and B-roll
+## v1.5 extras for retakes and B-roll
 
-- **Case beat rail** (under the intercept head): **Standby**, **Harbour Check**, **Lighthouse Signal**, **Contradiction Caught**, **Safe 7-4-1-9 Open**. A key winds a throwaway case to that moment in the browser simulator. It is handy for close-ups, but it is not your phone call, so do not present it as one.
+- **Case beat rail** (under the intercept head): **Standby**, **Harbour Check**, **Lighthouse Signal**, **Contradiction Caught**, **Vault Opened**. A key winds a throwaway case to that moment in the browser simulator. It is handy for close-ups, but it is not your phone call, so do not present it as one.
 - **Digit cells.** Click a lit `D1`–`D4` cell to light its ledger card, chart pin and intercept line in one shot.
 - **Print A4 Dossier** gives a one-page prop for a desk shot.
-- Test count, if you quote one: 129 automated tests (53 pytest, 76 Vitest).
+- **Protocol Inspector → Export Wire Log (.json)** saves the case's relay frames, clue order, contradiction proof and channel patches, with phone numbers and keys masked. Scroll the file for a B-roll shot of the evidence behind the console.
+- Test count, if you quote one: 153 automated tests (67 pytest, 86 Vitest).
 
 ## Pre-upload check
 

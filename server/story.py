@@ -28,6 +28,11 @@ CLUES = {
     "blackbox_tape4": ("3", "The Tape 4 backup",
                        "Case Solved! Harbor Chief Viktor Lind deliberately diverted MV Valiant to smuggling coordinates while wiping Tape 4 at 21:22."),
 }
+# The two accounts behind VICTOR_CONTRADICTION: witness, the clue that puts it on file, its time and what it says.
+TESTIMONY = (
+    ("Moreau", "tape4_erasure", "21:22", "21:22 terminal wipe"),
+    ("Viktor", "viktor_alibi", "21:30", "Pier 2 until 21:30"),
+)
 GREETINGS = {
     "0": "Maren Solberg, Station Nine. I can check the radar log or the Bergen manifest. Where do you want to start?",
     "1": "Radio archive, Moreau speaking. I have the French coastguard cable and the Tape Four register. Which would you like?",
@@ -95,9 +100,9 @@ def welcome(state: dict) -> Reply:
 
 
 def viktor_contradiction(*, interrupted: bool = False) -> tuple[Action, ...]:
+    """The alibi breaks. The reel digits are not filed here: only the line that says them files them."""
     return (Action("adjust_suspicion", 20 if interrupted else 30),
-            Action("record_contradiction", VICTOR_CONTRADICTION),
-            Action("unlock_clue", "vault_suffix"))
+            Action("record_contradiction", VICTOR_CONTRADICTION))
 
 
 def mock_respond(prompt: str, state: dict, *, language: str = "", interrupted: bool = False) -> Reply:
@@ -147,7 +152,8 @@ def mock_respond(prompt: str, state: dict, *, language: str = "", interrupted: b
         if interrupted or CONFRONTATION.search(query) or (ALIBI.search(query) and "tape4_erasure" in state["unlockedClues"]):
             opening = "You cut me off. Let me finish." if interrupted else "Who gave you that timestamp?"
             actions = () if VICTOR_CONTRADICTION in state["contradictions"] else viktor_contradiction()
-            return Reply(f"{opening} I said I was at the pier. That doesn't mean I touched the terminal. The backup reel ends in one nine. That's all I know.", actions)
+            return Reply(f"{opening} I said I was at the pier. That doesn't mean I touched the terminal. The backup reel ends in one nine. That's all I know.",
+                         actions + (Action("unlock_clue", "vault_suffix"),))
         if ALIBI.search(query):
             return greeting("2")
         return Reply("Lind here. I have pumps to check. If this is about my shift, ask me where I was.")

@@ -13,7 +13,7 @@ export const CLUE_FACTS: Record<string, RegExp> = {
   french_cable: /seventy[- ]four|soixante[- ]quatorze|\b74\b|beacon sector|secteur de la balise/i,
   tape4_erasure: /twenty[- ]one twenty[- ]two|vingt et une heures vingt[- ]deux|\b21\s?[:h.]?\s?22\b/i,
   viktor_alibi: /\bpier (two|2)\b|\bquai (deux|2)\b/i,
-  vault_suffix: /\b(one[-, ]+nine|nineteen|19)\b|\bun[-, ]+neuf\b|dix[- ]neuf/i,
+  vault_suffix: /\b(one[-, ]+nine|nineteen|1[- ]?9)\b|\bun[-, ]+neuf\b|dix[- ]neuf/i,
   blackbox_tape4: /case solved|diverted (the )?(mv )?valiant/i,
 };
 

@@ -1,4 +1,4 @@
-import { CLUE_FACTS } from './investigation';
+import { CLUE_FACTS, clueTurnIndex } from './investigation';
 import type { Clue, Extension, Snapshot, TranscriptTurn } from './types';
 
 /**
@@ -14,11 +14,14 @@ export const SAFE_DIGITS = [
 
 /** The words or figures that state each digit pair, in English or French. */
 export const DIGIT_STATEMENTS: Record<string, RegExp> = {
-  french_cable: /seventy[- ]four|soixante[- ]quatorze|\b74\b/i,
+  french_cable: /seventy[- ]four|soixante[- ]quatorze|\bseven[-, ]+four\b|\b7[- ]?4\b/i,
   vault_suffix: CLUE_FACTS.vault_suffix,
 };
 
-/** `sealed` until its clue is on file. `unproven` when the safe was opened without that clue. */
+/**
+ * `proven` once the clue is on file and the wire carries a line stating its digits, so a lit cell always
+ * has an intercept to show. `sealed` until then, and `unproven` when the safe was opened without that.
+ */
 export type ProofStatus = 'sealed' | 'proven' | 'unproven';
 
 export interface DigitProof {
@@ -31,7 +34,7 @@ export interface DigitProof {
   witness: string;
   /** Badge matching the ledger number, such as EX-03. */
   exhibit: string;
-  /** The intercept line that states the digits, once one is on the wire. */
+  /** The intercept line that states the digits. Set on every proven digit and no other. */
   turn: TranscriptTurn | null;
   quote: string | null;
   /** False when the caller cut in before the digits were spoken. */
@@ -62,15 +65,20 @@ function statingLine(turns: readonly TranscriptTurn[], extension: Extension, pat
 /** The four lock proofs, D1 to D4, for the case on screen. */
 export function safeProofs(snapshot: Snapshot | null): DigitProof[] {
   return SAFE_DIGITS.map(({ slot, digit, clue, extension, witness }) => {
-    const proven = snapshot?.state.unlockedClues.includes(clue) === true;
-    const status: ProofStatus = proven ? 'proven' : snapshot?.state.caseSolved ? 'unproven' : 'sealed';
-    const line = proven
+    const line = snapshot?.state.unlockedClues.includes(clue)
       ? statingLine(snapshot.transcripts, extension, DIGIT_STATEMENTS[clue])
       : { turn: null, quote: null, heard: false };
+    const status: ProofStatus = line.turn ? 'proven' : snapshot?.state.caseSolved ? 'unproven' : 'sealed';
     return {
       slot, status, clue, extension, witness, ...line,
       digit: status === 'sealed' ? null : digit,
       exhibit: exhibitCode(clue, snapshot?.clues ?? []),
     };
   });
+}
+
+/** The line a picked clue inks: the one its lit lock proof quotes, else the first that states the clue. */
+export function recallTurn(clue: Pick<Clue, 'id' | 'extension'>, snapshot: Snapshot): TranscriptTurn | null {
+  const proof = safeProofs(snapshot).find((item) => item.clue === clue.id && item.turn);
+  return proof?.turn ?? snapshot.transcripts[clueTurnIndex(clue, snapshot.transcripts)] ?? null;
 }

@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
+from server import audit as audit_export
 from server import llm, story
 from server import app as api
 from server import db as database
@@ -110,7 +111,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="1.4.0")
+                                   activeCalls=0, version="1.5.0")
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -314,10 +315,12 @@ def test_mid_sentence_interrupt_cancels_stream_and_rolls_back_history(client, mo
             assert saved["state"]["interruptionCount"] == 1
             assert saved["state"]["suspicion"] > 0
             assert saved["state"]["contradictions"] == ["viktor_timeline"]
-            assert "vault_suffix" in saved["state"]["unlockedClues"]
+            # He has not said the reel digits yet, so they are not on file.
+            assert "vault_suffix" not in saved["state"]["unlockedClues"]
             prompt(relay, "What was that?")
             heard, _ = speech(relay)
             assert heard.startswith("You cut me off.")
+            assert "vault_suffix" in state(client)["state"]["unlockedClues"]
             rollback = next(turn for turn in observed_history[-1] if turn["id"] == event["rollback"]["turnId"])
             assert rollback["text"] == supplied_prefix
             assert rollback["interrupted_tail"] == tail
@@ -889,3 +892,267 @@ def test_wire_time_sums_calls_and_runs_to_now_only_while_live(tmp_path, monkeypa
     assert db.wire_stats("caller") == {
         "calls": 2, "verifiedCalls": 1, "seconds": 40.0, "dtmfKeys": "17", "extensions": []}
     assert db.wire_stats("caller", live=True, now=560)["seconds"] == 90.0
+
+
+def states_reel_digits(turns):
+    _, statements = safe_digits()
+    return any(turn["role"] == "assistant" and turn["extension"] == "2"
+               and statements["vault_suffix"].search(turn["text"] + (turn["interrupted_tail"] or "")) for turn in turns)
+
+
+def test_reel_digits_are_filed_only_once_viktor_has_said_them(client):
+    """D3 and D4 follow `vault_suffix`, so no console state may hold it without the line that states it."""
+    states = []
+    with client.websocket_connect("/ws/console/investigator") as console:
+        console.receive_json()
+        with client.websocket_connect("/ws/relay") as relay:
+            open_call(relay)
+            dial(relay, "2")
+            alibi, _ = speech(relay)
+            relay.send_json({"type": "interrupt", "utteranceUntilInterrupt": alibi.split(" until", 1)[0]})
+            expect_console(console, lambda msg: msg["type"] == "rollback")
+            cut = state(client)
+            assert cut["state"]["contradictions"] == ["viktor_timeline"]
+            assert cut["state"]["suspicion"] == 20
+            assert "vault_suffix" not in cut["state"]["unlockedClues"]
+            assert not states_reel_digits(cut["transcripts"])
+            prompt(relay, "What was that?")
+            speech(relay)
+
+            def filed(msg):
+                if msg["type"] == "state":
+                    states.append(msg["snapshot"])
+                return msg["type"] == "state" and "vault_suffix" in msg["snapshot"]["state"]["unlockedClues"]
+
+            expect_console(console, filed)
+    assert all(states_reel_digits(item["transcripts"]) for item in states
+               if "vault_suffix" in item["state"]["unlockedClues"])
+    saved = state(client)
+    # The confrontation after a cut adds no second penalty.
+    assert saved["state"]["suspicion"] == 20
+    assert states_reel_digits(saved["transcripts"])
+
+
+def test_reply_cut_off_before_the_digits_files_nothing(client, monkeypatch):
+    regular_stream = llm.stream_response
+
+    async def controlled_stream(reply, history, **kwargs):
+        if "one nine" in reply.text:
+            yield "Who gave you that timestamp? "
+            await asyncio.Event().wait()
+        async with aclosing(regular_stream(reply, history, **kwargs)) as stream:
+            async for item in stream:
+                yield item
+
+    monkeypatch.setattr(llm, "stream_response", controlled_stream)
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        dial(socket, "2")
+        speech(socket)
+        prompt(socket, "You're lying about 21:22.")
+        assert socket.receive_json()["token"] == "Who gave you that timestamp? "
+        dial(socket, "0")
+        speech(socket)
+    saved = state(client)
+    assert "vault_suffix" not in saved["state"]["unlockedClues"]
+    assert saved["state"]["contradictions"] == []
+
+
+def test_snapshot_keeps_the_line_that_filed_a_clue_in_a_long_case(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        dial(socket, "2")
+        speech(socket)
+        prompt(socket, "You're lying about 21:22.")
+        speech(socket)
+    db = client.app.state.db
+    caller = db.identity("investigator", "simulator")
+    for index in range(120):
+        db.append_turn(caller, "CA-fixture", 100 + index, "user", "2", "Still there?", "en-US")
+    turns = state(client)["transcripts"]
+    assert len(turns) > 100 and states_reel_digits(turns)
+    assert [turn["id"] for turn in turns] == sorted({turn["id"] for turn in turns})
+
+
+def audit(client, case="demo-beats"):
+    response = client.get(f"/api/cases/{case}/audit")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    return response.json()
+
+
+def test_audit_schema_for_a_solved_case(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        assert list(guided_beats(socket)) == ["harbour", "lighthouse", "contradiction", "safe"]
+    report = audit(client)
+    assert list(report) == ["schema", "generatedAt", "service", "case", "redaction", "wire", "frames",
+                            "clueProgression", "contradiction", "channelPatches"]
+    assert report["schema"] == "station9.audit/v1"
+    assert report["service"] == {"title": story.TITLE, "version": "1.5.0"}
+    assert report["case"] == {
+        "ref": report["case"]["ref"], "solved": True, "active": False, "calls": 1, "activeExtension": "3",
+        "language": "en-US", "trust": 50, "suspicion": 20, "interruptions": 1}
+    assert re.fullmatch(r"case-[0-9a-f]{12}", report["case"]["ref"])
+
+    frames = report["frames"]
+    assert {frame["type"] for frame in frames} == {"setup", "prompt", "interrupt", "language", "dtmf", "end"}
+    assert [frame["seq"] for frame in frames] == list(range(1, len(frames) + 1))
+    assert {frame["call"] for frame in frames} == {1}
+    assert frames[0]["type"] == "setup" and frames[0]["payload"]["sessionId"] == report["case"]["ref"]
+    assert frames[-1] == frames[-1] | {"type": "end", "wireType": "disconnect", "payload": {}}
+    assert [frame["payload"]["digit"] for frame in frames if frame["type"] == "dtmf"] == list("1237419")
+    switches = [(frame["direction"], frame["payload"]["ttsLanguage"]) for frame in frames if frame["type"] == "language"]
+    assert switches == [("outbound", "fr-FR"), ("outbound", "en-US")]
+    assert report["wire"]["frameCounts"]["text"] > 100 and report["wire"]["frameCounts"]["play"] > 0
+    assert report["wire"]["truncated"] is False
+
+    steps = report["clueProgression"]
+    assert [step["clueId"] for step in steps] == list(story.CLUES)
+    assert [step["step"] for step in steps] == list(range(1, 8))
+    assert [step["exhibit"] for step in steps] == [f"EX-0{number}" for number in range(1, 8)]
+    assert [step["via"] for step in steps] == ["reply"] * 6 + ["dtmf"]
+    assert all(step["at"] and step["call"] == 1 for step in steps)
+    facts = clue_facts()
+    assert all(facts[step["clueId"]].search(step["line"]["text"] + (step["line"]["rolledBack"] or ""))
+               for step in steps[:-1])
+    assert steps[-1]["line"] is None
+
+    proof = report["contradiction"]
+    assert proof["trigger"] == "barge_in" and proof["verified"] is True and proof["overlapMinutes"] == 8
+    assert proof["line"]["text"].endswith("I was at Pier Two")
+    assert proof["line"]["rolledBack"].startswith(" until twenty-one thirty")
+    assert [(item["witness"], item["time"], item["onFile"]) for item in proof["accounts"]] == [
+        ("Moreau", "21:22", True), ("Viktor", "21:30", True)]
+
+    patches = report["channelPatches"]
+    assert [(patch["from"], patch["to"], patch["via"]) for patch in patches] == [
+        (None, "0", "setup"), ("0", "1", "dtmf"), ("1", "2", "dtmf"), ("2", "3", "dtmf")]
+    assert patches[2]["channel"] == "Viktor Lind"
+
+
+def test_audit_states_only_what_the_case_has_earned(client):
+    empty = audit(client)
+    assert (empty["frames"], empty["clueProgression"], empty["contradiction"], empty["channelPatches"]) == (
+        [], [], None, [])
+    with client.websocket_connect("/ws/relay") as socket:
+        beats = guided_beats(socket)
+        assert next(beats) == "harbour"
+        midway = audit(client)
+        assert midway["case"]["active"] is True
+        assert [step["clueId"] for step in midway["clueProgression"]] == ["logbook_gap", "manifest_weight"]
+        assert midway["contradiction"] is None
+        for spoiler in ("one nine", "21:22", "7419", "blackbox", "Beacon", "Pier"):
+            assert spoiler not in json.dumps(midway), spoiler
+
+
+def test_audit_holds_an_account_back_until_its_clue_is_on_file(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, session="demo-beats")
+        dial(socket, "2")
+        speech(socket)
+        prompt(socket, "You're lying.")
+        speech(socket)
+        prompt(socket, "Transfer me to Maren")
+        speech(socket)
+    report = audit(client)
+    proof = report["contradiction"]
+    assert proof["trigger"] == "confrontation" and proof["verified"] is False and proof["overlapMinutes"] is None
+    assert proof["accounts"][0] == {"witness": "Moreau", "clueId": "tape4_erasure", "onFile": False,
+                                    "time": None, "account": None, "line": None}
+    assert report["channelPatches"][-1] | {"at": None} == {
+        "at": None, "call": 1, "from": "2", "to": "0", "channel": "Maren Solberg", "via": "voice"}
+
+
+def test_audit_masks_phone_numbers_and_credentials(client, monkeypatch):
+    configured = {
+        "TWILIO_ACCOUNT_SID": ACCOUNT, "TWILIO_AUTH_TOKEN": SECRET, "TWILIO_API_KEY_SID": API_KEY,
+        "TWILIO_API_KEY_SECRET": "fixture-api-secret", "TWILIO_TWIML_APP_SID": APP_SID,
+        "OPENAI_API_KEY": "fixture-openai", "ANTHROPIC_API_KEY": "fixture-anthropic",
+        "GEMINI_API_KEY": "fixture-gemini", "OUTBOUND_API_KEY": "fixture-outbound-key",
+        "CONSOLE_API_KEY": "fixture-console-key", "SWITCHBOARD_CALLER_SALT": "fixture-caller-salt",
+    }
+    for name, value in configured.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("ENFORCE_TWILIO_SIGNATURE", "false")
+    shaped = [
+        "sk-proj-" + "a1B2" * 8, "sk-ant-api03-" + "c3D4_" * 6, "AIza" + "e5F6g" * 7,
+        "eyJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJmaXh0dXJlIn0.c2lnbmF0dXJl", "9f" * 16, "AC" + "8" * 32,
+        "Bearer abcdef123456.ghijkl",
+    ]
+    numbers = [PHONE, "+1 (202) 555-0112", "202-555-0112", "(202) 555 0112", "2025550112", "+47 12 34 56 78",
+               "two zero two five five five zero one one two"]
+    fragments = ["0112", "56 78", "five five five", "a1B2a1B2", "c3D4_c3D4", "e5F6g", "c2lnbmF0dXJl", "9f9f9f",
+                 "8888", "ghijkl", *configured.values()]
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, session="demo-beats", apiKey=SECRET)
+        for index, text in enumerate(numbers + shaped + list(configured.values())):
+            prompt(socket, f"Note {index}: {text} and the tape was wiped at 21:22.")
+            speech(socket)
+        socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": f"{PHONE} {shaped[0]}",
+                          "durationUntilInterruptMs": 900, "authToken": SECRET, "accountSid": ACCOUNT})
+        socket.send_json({"type": "prompt", "voicePrompt": {"token": SECRET}, "lang": SECRET, "last": False,
+                          "from": PHONE})
+        socket.send_json({"type": "error", "description": f"{SECRET} {PHONE}"})
+        dial(socket, "1")
+        speech(socket)
+    report = audit(client)
+    text = json.dumps(report, ensure_ascii=False)
+    for fragment in fragments:
+        assert fragment not in text, fragment
+    assert "[phone]" in text and "[redacted]" in text
+    # The evidence itself survives.
+    assert "wiped at 21:22" in text
+    prompts = [frame["payload"]["voicePrompt"] for frame in report["frames"] if frame["type"] == "prompt"]
+    assert all(line.startswith(f"Note {index}: ") for index, line in enumerate(prompts[:len(numbers)]))
+    assert all("[phone]" in line for line in prompts[:len(numbers)])
+    interrupt = next(frame for frame in report["frames"] if frame["type"] == "interrupt")
+    assert set(interrupt["payload"]) == {"utteranceUntilInterrupt", "durationUntilInterruptMs"}
+    caller = client.app.state.db.identity("demo-beats", "simulator")
+    assert caller not in text and "demo-beats" not in text
+
+
+def test_audit_masks_a_twilio_call_sid_and_keeps_simulator_ids(client):
+    sid = "CA" + "4" * 32
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, sid=sid, session="demo-beats")
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, sid="SIM-mj3k-12345678", session="demo-beats")
+    report = audit(client)
+    assert [frame["payload"]["callSid"] for frame in report["frames"] if frame["type"] == "setup"] == [
+        "[redacted]", "SIM-mj3k-12345678"]
+    assert [frame["call"] for frame in report["frames"] if frame["type"] == "setup"] == [1, 2]
+    assert [patch["call"] for patch in report["channelPatches"]] == [1, 2]
+
+
+def test_audit_caps_the_frame_list_and_says_so(client, monkeypatch):
+    monkeypatch.setattr(audit_export, "FRAME_LIMIT", 3)
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, session="demo-beats")
+        for digit in "1203":
+            dial(socket, digit)
+            speech(socket)
+    report = audit(client)
+    assert [frame["type"] for frame in report["frames"]] == ["dtmf", "dtmf", "end"]
+    assert [frame["call"] for frame in report["frames"]] == [1, 1, 1]
+    assert report["wire"]["truncated"] is True
+
+
+@pytest.mark.parametrize("case", ["live", "no%20such%20case", "a" * 129])
+def test_audit_rejects_bad_case_ids(client, case):
+    assert client.get(f"/api/cases/{case}/audit").status_code == 404
+
+
+def test_audit_is_empty_again_after_a_reset(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        list(guided_beats(socket))
+    assert audit(client)["channelPatches"]
+    assert client.post("/api/session/demo-beats/reset").status_code == 200
+    report = audit(client)
+    assert (report["frames"], report["clueProgression"], report["channelPatches"]) == ([], [], [])
+
+
+def test_audit_testimony_matches_the_console():
+    source = (api.ROOT / "web" / "src" / "investigation.ts").read_text(encoding="utf-8")
+    block = source.split("const TESTIMONY = [", 1)[1].split("] as const;", 1)[0]
+    pattern = r"witness: '(\w+)', clue: '(\w+)', at: '([\d:]+)'"
+    assert re.findall(pattern, block) == [(witness, clue, at) for witness, clue, at, _ in story.TESTIMONY]

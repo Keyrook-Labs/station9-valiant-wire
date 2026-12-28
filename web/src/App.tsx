@@ -7,7 +7,8 @@ import { NauticalChart } from './components/NauticalChart';
 import { OutboundModal, ProtocolDrawer } from './components/ProtocolDrawer';
 import { SwitchboardPanel } from './components/SwitchboardPanel';
 import { beatsReached, isDemo, useDemo, type Beat, type BeatId } from './demo';
-import { NO_INVESTIGATION, clueTurnIndex, investigate } from './investigation';
+import { NO_INVESTIGATION, investigate } from './investigation';
+import { recallTurn } from './provenance';
 import { useStation, type Station } from './useStation';
 
 const DEMO = isDemo(location.search);
@@ -91,7 +92,7 @@ export default function App() {
   const clues = snapshot?.clues ?? [];
   const fresh = station.phase === 'idle' && !snapshot?.active && !snapshot?.state.unlockedClues.length;
   const picked = clues.find((clue) => clue.unlocked && clue.id === investigation.clue);
-  const revealed = picked && turns[clueTurnIndex(picked, turns)];
+  const revealed = picked && snapshot && recallTurn(picked, snapshot);
   // Exhibits carry the clue's ledger number.
   const recall: Recall | null = revealed ? {
     turnId: revealed.id, take: investigation.take, label: `EXHIBIT ${String(clues.indexOf(picked) + 1).padStart(2, '0')}`,

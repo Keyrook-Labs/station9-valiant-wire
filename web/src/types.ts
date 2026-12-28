@@ -113,6 +113,82 @@ export interface OutboundResult {
   sessionId: string;
 }
 
+/** A transcript line quoted as evidence in the audit export. */
+export interface AuditLine {
+  turnId: number;
+  at: string;
+  extension: Extension;
+  language: Language;
+  text: string;
+  rolledBack: string | null;
+}
+
+/** When something was filed, and on which call. */
+interface AuditWhen {
+  at: string | null;
+  call: number | null;
+}
+
+/** GET /api/cases/{caseId}/audit, schema station9.audit/v1. Phone numbers and credentials are masked. */
+export interface AuditLog {
+  schema: 'station9.audit/v1';
+  generatedAt: string;
+  service: { title: string; version: string };
+  case: {
+    ref: string;
+    solved: boolean;
+    active: boolean;
+    calls: number;
+    activeExtension: Extension;
+    language: Language;
+    trust: number;
+    suspicion: number;
+    interruptions: number;
+  };
+  redaction: Record<'phoneNumbers' | 'credentials' | 'identifiers' | 'frames', string>;
+  wire: WireStats & { frameCounts: Record<string, number>; truncated: boolean };
+  frames: {
+    seq: number;
+    at: string;
+    call: number;
+    direction: 'inbound' | 'outbound';
+    type: 'setup' | 'prompt' | 'interrupt' | 'language' | 'dtmf' | 'end';
+    wireType?: 'disconnect';
+    payload: Record<string, unknown>;
+  }[];
+  clueProgression: (AuditWhen & {
+    step: number;
+    clueId: string;
+    exhibit: string;
+    title: string;
+    extension: Extension;
+    description: string;
+    via: 'reply' | 'dtmf' | null;
+    line: AuditLine | null;
+  })[];
+  contradiction: (AuditWhen & {
+    id: string;
+    trigger: 'barge_in' | 'confrontation' | null;
+    line: AuditLine | null;
+    accounts: {
+      witness: string;
+      clueId: string;
+      onFile: boolean;
+      time: string | null;
+      account: string | null;
+      line: AuditLine | null;
+    }[];
+    verified: boolean;
+    overlapMinutes: number | null;
+  }) | null;
+  channelPatches: (AuditWhen & {
+    from: Extension | null;
+    to: Extension;
+    channel: string;
+    via: 'setup' | 'dtmf' | 'voice';
+  })[];
+}
+
 /** Frames the server sends on /ws/relay */
 export type RelayServerFrame =
   | { type: 'text'; token: string; last: boolean }

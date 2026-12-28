@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS protocol_events (
     frame_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS protocol_caller ON protocol_events(caller_hash, id);
+CREATE TABLE IF NOT EXISTS case_log (
+    id INTEGER PRIMARY KEY, caller_hash TEXT NOT NULL, call_no INTEGER NOT NULL, kind TEXT NOT NULL,
+    ref TEXT NOT NULL, via TEXT NOT NULL, previous TEXT, turn_id INTEGER, created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS case_log_caller ON case_log(caller_hash, id);
 CREATE TABLE IF NOT EXISTS rate_limits (
     key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL
 );
@@ -147,13 +152,54 @@ class Database:
             return dict(id=cursor.lastrowid, direction=direction, frame_type=payload["type"],
                         payload=payload, created_at=created_at)
 
+    def log_case(self, caller_hash: str, call_no: int, kind: str, ref: str, via: str, *,
+                 previous: str | None = None, turn_id: int | None = None) -> None:
+        """Files one patch, clue or contradiction, with the transcript row that carried it."""
+        with self.connect() as conn:
+            conn.execute("""
+                INSERT INTO case_log (caller_hash, call_no, kind, ref, via, previous, turn_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (caller_hash, call_no, kind, ref, via, previous, turn_id, time.time()))
+
+    def audit_rows(self, caller_hash: str, frame_types: tuple[str, ...], limit: int):
+        """Everything the audit export reads, from one consistent view of the case.
+
+        Returns the state, the latest `limit` frames of the given types (oldest first, each with its call
+        number), a count of every frame type, the case log and the transcript rows the log points to.
+        """
+        marks = ",".join("?" * len(frame_types))
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            state = self._load(conn, caller_hash)
+            frames = conn.execute(f"""
+                SELECT * FROM (
+                    SELECT id, direction, frame_type, payload_json, created_at,
+                           SUM(frame_type = 'setup') OVER (ORDER BY id) AS call_no
+                    FROM protocol_events WHERE caller_hash=?)
+                WHERE frame_type IN ({marks}) ORDER BY id DESC LIMIT ?
+            """, (caller_hash, *frame_types, limit)).fetchall()
+            counts = conn.execute("""
+                SELECT frame_type, COUNT(*) FROM protocol_events WHERE caller_hash=?
+                GROUP BY frame_type ORDER BY frame_type
+            """, (caller_hash,)).fetchall()
+            log = conn.execute("SELECT * FROM case_log WHERE caller_hash=? ORDER BY id", (caller_hash,)).fetchall()
+            turns = conn.execute("""
+                SELECT * FROM transcripts WHERE id IN (SELECT turn_id FROM case_log WHERE caller_hash=?)
+            """, (caller_hash,)).fetchall()
+        return (state, [dict(row) for row in reversed(frames)], {row[0]: row[1] for row in counts},
+                [dict(row) for row in log], {row["id"]: dict(row) for row in turns})
+
     def snapshot(self, caller_hash: str) -> tuple[dict, list[dict], list[dict]]:
         with self.connect() as conn:
             conn.execute("BEGIN")
             state = self._load(conn, caller_hash)
-            turns = [dict(row) for row in reversed(conn.execute("""
-                SELECT * FROM transcripts WHERE caller_hash=? ORDER BY id DESC LIMIT 100
-            """, (caller_hash,)).fetchall())]
+            # The latest 100 turns, plus any older line that filed a clue, so a lit proof keeps its line.
+            turns = [dict(row) for row in conn.execute("""
+                SELECT * FROM transcripts
+                WHERE id IN (SELECT id FROM transcripts WHERE caller_hash=? ORDER BY id DESC LIMIT 100)
+                   OR id IN (SELECT turn_id FROM case_log WHERE caller_hash=?)
+                ORDER BY id
+            """, (caller_hash, caller_hash)).fetchall()]
             # Text tokens would push setup, keys and language frames out of a plain "latest 100",
             # so the latest control frames are kept too. The inspector's telemetry reads them.
             events = [dict(row) for row in conn.execute("""
@@ -202,6 +248,7 @@ class Database:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM transcripts WHERE caller_hash=?", (caller_hash,))
             conn.execute("DELETE FROM protocol_events WHERE caller_hash=?", (caller_hash,))
+            conn.execute("DELETE FROM case_log WHERE caller_hash=?", (caller_hash,))
             conn.execute("DELETE FROM callers WHERE caller_hash=?", (caller_hash,))
 
     def check_rate_limits(self, limits: dict[str, int], *, seconds: int = 3600,

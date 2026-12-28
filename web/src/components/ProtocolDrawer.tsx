@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { exportWireLog } from '../auditExport';
 import { relayTelemetry, type RelayTelemetry, type Signature } from '../telemetry';
 import type { Station } from '../useStation';
 
@@ -71,6 +72,34 @@ function Telemetry({ readings, provider }: { readings: RelayTelemetry; provider:
   );
 }
 
+/** Downloads the server's redacted audit of the case on screen. */
+function WireLogExport({ caseId }: { caseId: string | null }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ error: boolean; text: string } | null>(null);
+
+  const save = async (id: string) => {
+    setBusy(true);
+    setResult(null);
+    try {
+      setResult({ error: false, text: `Saved ${await exportWireLog(id)}` });
+    } catch (error) {
+      setResult({ error: true, text: `Export failed. ${(error as Error).message}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <button type="button" className="key-button" disabled={!caseId || busy} onClick={() => caseId && void save(caseId)}
+        title="This case as station9.audit/v1 JSON, with phone numbers and credentials masked">
+        Export Wire Log (.json)
+      </button>
+      <p className={`export-status mono${result?.error ? ' error' : ''}`} role="status">{result?.text}</p>
+    </>
+  );
+}
+
 export function ProtocolDrawer({ station, onClose }: { station: Station; onClose: () => void }) {
   const [hideTokens, setHideTokens] = useState(false);
   const [key, setKey] = useState('');
@@ -94,10 +123,13 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
         <button type="submit" className="button" disabled={!key}>Follow</button>
         <span>{operator === 'on' ? 'Following live calls' : operator === 'connecting' ? 'Connecting' : 'Off'}</span>
       </form>
-      <label className="check">
-        <input type="checkbox" checked={hideTokens} onChange={(e) => setHideTokens(e.target.checked)} />
-        Hide text token frames
-      </label>
+      <div className="frame-tools">
+        <label className="check">
+          <input type="checkbox" checked={hideTokens} onChange={(e) => setHideTokens(e.target.checked)} />
+          Hide text token frames
+        </label>
+        <WireLogExport caseId={snapshot?.sessionId ?? null} />
+      </div>
       <ol className="frames">
         {shown.length === 0 && <li className="empty">No frames recorded.</li>}
         {shown.slice(0, FRAMES_SHOWN).map((event) => (
