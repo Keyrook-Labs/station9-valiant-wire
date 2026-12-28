@@ -87,7 +87,8 @@ def caller_from_form(db: Database, params: dict[str, list[str]]) -> str | None:
 def twiml_response(relay_url: str, caller_hash: str | None) -> Response:
     root = ET.Element("Response")
     relay = ET.SubElement(ET.SubElement(root, "Connect"), "ConversationRelay", {
-        "url": relay_url, "dtmfDetection": "true", "interruptible": "true", "welcomeGreeting": "",
+        "url": relay_url, "dtmfDetection": "true", "interruptible": "true",
+        "reportInputDuringAgentSpeech": "any", "welcomeGreeting": "",
         "ttsProvider": "Google", "voice": CHARACTERS["0"]["voice"], "ttsLanguage": "en-US",
         "transcriptionProvider": "Google", "transcriptionLanguage": "en-US",
     })
