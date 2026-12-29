@@ -29,6 +29,7 @@ from .relay import (
     resolve_session, serve_console, snapshot,
 )
 from .story import CHARACTERS
+from .telemetry import VoiceLatencyTracker
 from .twilio_security import (
     check_outbound_limits, env_flag, is_e164, mint_voice_token, outbound_authorized,
     parse_twilio_form, signature_enforced, twilio_configured,
@@ -37,7 +38,10 @@ from .twilio_security import (
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.8.0"
+VERSION = "1.9.0"
+EXPECTED_AUDIO_CUES = (
+    "ring.wav", "patch_click.wav", "radio_static.wav", "vault_unlock.wav", "vault_denied.wav",
+)
 LOCAL_ORIGIN = r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?"
 MAX_FORM = 32_768
 # Names and facts a caller is likely to say back, so speech-to-text writes them as the story does.
@@ -160,6 +164,74 @@ def create_app() -> FastAPI:
             "liveView": public_live_view(),
         }
 
+    @app.get("/api/preflight")
+    async def preflight():
+        """Secret-free live-deploy & runtime readiness diagnostics for judges and operators."""
+        base_url = configured_base()
+        https_ready = usable_https_base(base_url)
+        auth_token_set = bool(os.getenv("TWILIO_AUTH_TOKEN", "").strip())
+        sig_enforced = signature_enforced()
+        sig_ready = sig_enforced and auth_token_set
+        relay_ready = https_ready and sig_ready
+        sdk_ready = voice_sdk_configured()
+        outbound_enabled = env_flag("OUTBOUND_CALL_ENABLED")
+        outbound_creds = twilio_configured()
+        outbound_key = bool(os.getenv("OUTBOUND_API_KEY", "").strip())
+        outbound_ready = outbound_enabled and outbound_creds and outbound_key and https_ready
+        provider = select_provider()
+        llm_ready = provider != "mock"
+        sqlite_check = app.state.db.probe_write()
+        audio_dir = ROOT / "audio"
+        present_cues = sum(1 for name in EXPECTED_AUDIO_CUES if (audio_dir / name).is_file())
+        cues_ready = present_cues == len(EXPECTED_AUDIO_CUES)
+        live_ready = sig_ready and relay_ready and sqlite_check["ready"] and cues_ready
+        return {
+            "service": "station9-valiant-wire",
+            "version": VERSION,
+            "status": "live-ready" if live_ready else "demo",
+            "live_ready": live_ready,
+            "checks": {
+                "twilio_webhook_signature": {
+                    "enforced": sig_enforced,
+                    "auth_token_configured": auth_token_set,
+                    "ready": sig_ready,
+                },
+                "conversation_relay_wss": {
+                    "path": "/ws/relay",
+                    "simulator": "/ws/sim",
+                    "twiml_voice": "/twiml/voice",
+                    "https_base_configured": https_ready,
+                    "ready": relay_ready,
+                },
+                "voice_sdk_browser_token": {
+                    "path": "/api/twilio/token",
+                    "configured": sdk_ready,
+                    "ready": sdk_ready,
+                },
+                "outbound_calling": {
+                    "enabled": outbound_enabled,
+                    "credentials_configured": outbound_creds,
+                    "outbound_key_configured": outbound_key,
+                    "ready": outbound_ready,
+                },
+                "live_view": {
+                    "public_live_view": public_live_view(),
+                    "operator_key_configured": bool(os.getenv("CONSOLE_API_KEY", "").strip()),
+                },
+                "llm_provider": {
+                    "provider": provider,
+                    "mode": "live" if llm_ready else "mock",
+                    "ready": llm_ready,
+                },
+                "sqlite_write": sqlite_check,
+                "audio_cues": {
+                    "present": present_cues,
+                    "expected": len(EXPECTED_AUDIO_CUES),
+                    "ready": cues_ready,
+                },
+            },
+        }
+
     @app.post("/twiml/voice")
     async def voice(request: Request):
         body = bytearray()
@@ -261,7 +333,13 @@ def create_app() -> FastAPI:
     @app.get("/api/cases/{case_id}/audit")
     async def audit(case_id: str):
         caller_hash = session_hash(case_id)
-        return build_audit(app.state.db, caller_hash, active=caller_hash in app.state.hub.active, version=VERSION)
+        tracker = app.state.hub.telemetry.get(caller_hash)
+        _, snap_turns, _ = app.state.db.snapshot(caller_hash)
+        fallback = [turn["latency_ms"] for turn in snap_turns if turn["latency_ms"] is not None]
+        latency = (tracker.summary(fallback_ttft=fallback) if tracker is not None
+                   else VoiceLatencyTracker().summary(fallback_ttft=fallback))
+        return build_audit(app.state.db, caller_hash, active=caller_hash in app.state.hub.active,
+                           version=VERSION, latency=latency)
 
     @app.post("/api/session/{session_id}/reset")
     async def reset(session_id: str, request: Request):
@@ -273,6 +351,7 @@ def create_app() -> FastAPI:
         if caller_hash in app.state.hub.active:
             raise HTTPException(409, "End the active call before resetting the case.")
         app.state.db.reset_session(caller_hash)
+        app.state.hub.telemetry.pop(caller_hash, None)
         current = snapshot(app.state.db, app.state.hub, caller_hash)
         app.state.hub.publish(caller_hash, "state", snapshot=current)
         return current

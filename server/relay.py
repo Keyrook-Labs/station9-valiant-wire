@@ -19,6 +19,7 @@ from . import llm, story
 from .audit import case_ref
 from .db import Database
 from .redaction import REDACTED, NumberHold, redact
+from .telemetry import VoiceLatencyTracker
 from .twilio_security import is_e164
 
 LOG = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class ConsoleLiveHub:
         self.pstn: set[str] = set()
         self.views: dict[str, str] = {}
         self._view_ids: dict[str, str] = {}
+        self.telemetry: dict[str, VoiceLatencyTracker] = defaultdict(VoiceLatencyTracker)
 
     def view_id(self, caller_hash: str) -> str:
         """The read-only public name of a case, made on first use and kept while the server runs."""
@@ -116,6 +118,9 @@ def simulator_ids(frame: dict, params: dict) -> tuple[str, str | None] | None:
 def snapshot(db: Database, hub: ConsoleLiveHub, caller_hash: str) -> dict:
     state, turns, events = db.snapshot(caller_hash)
     latencies = [turn["latency_ms"] for turn in turns if turn["latency_ms"] is not None]
+    tracker = hub.telemetry.get(caller_hash)
+    latency_summary = (tracker.summary(fallback_ttft=latencies) if tracker is not None
+                       else VoiceLatencyTracker().summary(fallback_ttft=latencies))
     return {
         "sessionId": caller_hash,
         "caseRef": case_ref(caller_hash),
@@ -135,11 +140,7 @@ def snapshot(db: Database, hub: ConsoleLiveHub, caller_hash: str) -> dict:
         ],
         "transcripts": turns,
         "protocolEvents": events,
-        "latency": {
-            "samples": len(latencies),
-            "lastTtftMs": latencies[-1] if latencies else None,
-            "averageTtftMs": round(sum(latencies) / len(latencies), 1) if latencies else None,
-        },
+        "latency": latency_summary,
     }
 
 
@@ -365,7 +366,9 @@ class RelaySession:
                         actions = item
                         continue
                     if modelled and ttft is None:
-                        ttft = round((perf_counter() - started) * 1000)
+                        ttft_ms = (perf_counter() - started) * 1000
+                        ttft = round(ttft_ms)
+                        self.hub.telemetry[self.caller_hash].record_ttft(ttft_ms)
                     if chunk := hold.push(item):
                         await self.say_token(turn, chunk)
             if chunk := hold.flush():
@@ -375,6 +378,8 @@ class RelaySession:
             if turn.text:
                 row = self.append_turn("assistant", extension, turn.text, language, ttft)
                 turn.row_id = row["id"]
+            if modelled and completed:
+                self.hub.telemetry[self.caller_hash].record_turn((perf_counter() - started) * 1000)
             # A clue is filed once its line is on the transcript, and before the end marker goes out
             # so readers can immediately fetch final state. A cancelled reply files nothing.
             if completed:
@@ -438,9 +443,11 @@ class RelaySession:
         self.audio_clock = now
         return first, frames
 
-    def publish_rollback(self, turn: AssistantTurn | None, frames: list[dict]) -> None:
+    def publish_rollback(self, turn: AssistantTurn | None, frames: list[dict], *,
+                         cutover_ms: float | None = None) -> None:
         rollback = turn and dict(turnId=turn.row_id, spokenPrefix=redact(turn.text),
-                                 unheardChars=len(turn.tail or ""), frames=frames)
+                                 unheardChars=len(turn.tail or ""), frames=frames,
+                                 **({"cutoverMs": cutover_ms} if cutover_ms is not None else {}))
         self.hub.publish(self.caller_hash, "rollback", rollback=rollback,
                          interruptionCount=self.state["interruptionCount"])
 
@@ -504,6 +511,7 @@ class RelaySession:
         await self.speak(story.welcome(self.state))
 
     async def interrupt(self, frame: dict) -> None:
+        cut_started = perf_counter()
         await self.stop_generation()
         self.log_frame("inbound", frame)
         spoken = frame.get("utteranceUntilInterrupt", "")
@@ -530,7 +538,8 @@ class RelaySession:
             target = None
         self.audio_clock = now
         self.persist_state()
-        self.publish_rollback(target, frames)
+        cutover_ms = self.hub.telemetry[self.caller_hash].record_barge_in_cutover((perf_counter() - cut_started) * 1000)
+        self.publish_rollback(target, frames, cutover_ms=cutover_ms)
         self.broadcast()
 
     async def submit_vault(self) -> None:

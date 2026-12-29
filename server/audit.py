@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from . import story
 from .db import Database
 from .redaction import PHONE, REDACTED, redact, redact_identifier
+from .telemetry import VoiceLatencyTracker
 
 SCHEMA = "station9.audit/v1"
 FRAME_LIMIT = 2000
@@ -72,9 +73,14 @@ def _frame(seq: int, row: dict, ref: str) -> dict:
     return entry
 
 
-def build_audit(db: Database, caller_hash: str, *, active: bool, version: str) -> dict:
+def build_audit(db: Database, caller_hash: str, *, active: bool, version: str,
+                latency: dict | None = None) -> dict:
     """The export for one case. Like the console, it states only what the case has earned."""
     state, frames, counts, log, turns = db.audit_rows(caller_hash, tuple(FRAME_FIELDS), FRAME_LIMIT)
+    if latency is None:
+        _, snap_turns, _ = db.snapshot(caller_hash)
+        fallback = [turn["latency_ms"] for turn in snap_turns if turn["latency_ms"] is not None]
+        latency = VoiceLatencyTracker().summary(fallback_ttft=fallback)
     ref = case_ref(caller_hash)
     unlocked = [clue for clue in state["unlockedClues"] if clue in story.CLUES]
     first: dict[tuple[str, str], dict] = {}
@@ -154,7 +160,12 @@ def build_audit(db: Database, caller_hash: str, *, active: bool, version: str) -
             "identifiers": "The session id and caller hash are replaced by case.ref.",
             "frames": "Control frames and known fields only. wire.frameCounts counts every frame type.",
         },
-        "wire": {**db.wire_stats(caller_hash, live=active), "frameCounts": counts, "truncated": listed > len(frames)},
+        "wire": {
+            **db.wire_stats(caller_hash, live=active),
+            "frameCounts": counts,
+            "truncated": listed > len(frames),
+            "latency": latency,
+        },
         "frames": [_frame(seq, row, ref) for seq, row in enumerate(frames, 1)],
         "clueProgression": [progression(step, clue) for step, clue in enumerate(unlocked, 1)],
         "contradiction": contradiction(),

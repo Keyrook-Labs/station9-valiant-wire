@@ -147,13 +147,25 @@ function telemetry(snapshot: Snapshot | null): Dossier['telemetry'] {
   const calls = wire?.calls ?? 0;
   const channels = wire?.extensions ?? [];
   const keys = wire?.dtmfKeys.length ?? 0;
-  return [
+  const rows: Dossier['telemetry'] = [
     ['Channels patched', channels.length ? `${channels.length} of 4 · EXT ${channels.join(', ')}` : '0 of 4'],
     ['Barge-in interrupts handled', String(snapshot?.state.interruptionCount ?? 0)],
     ['DTMF digits verified', `${snapshot?.state.caseSolved ? 4 : 0}/4 safe · ${keys} ${keys === 1 ? 'key' : 'keys'} sent`],
     ['Total wire time', `${wireTime(wire?.seconds ?? 0)} over ${calls} ${calls === 1 ? 'call' : 'calls'}`],
-    ['Transport', transport(calls, wire?.verifiedCalls ?? 0)],
   ];
+  const lat = snapshot?.latency;
+  if (lat && lat.samples > 0) {
+    const p50 = lat.ttft?.p50Ms ?? lat.averageTtftMs;
+    const p95 = lat.ttft?.p95Ms ?? lat.lastTtftMs;
+    const parts = [`TTFT p50 ${p50 ?? '—'} / p95 ${p95 ?? '—'} ms`];
+    if (lat.turn?.p50Ms !== null && lat.turn?.p50Ms !== undefined) parts.push(`Turn p50 ${lat.turn.p50Ms} ms`);
+    if (lat.bargeInCutover?.lastMs !== null && lat.bargeInCutover?.lastMs !== undefined) {
+      parts.push(`Cutover ${lat.bargeInCutover.lastMs < 1 && lat.bargeInCutover.lastMs > 0 ? '<1' : lat.bargeInCutover.lastMs} ms`);
+    }
+    rows.push(['Voice link latency', parts.join(' · ')]);
+  }
+  rows.push(['Transport', transport(calls, wire?.verifiedCalls ?? 0)]);
+  return rows;
 }
 
 function finding(snapshot: Snapshot | null): string {

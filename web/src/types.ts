@@ -98,10 +98,21 @@ export interface ProtocolEvent {
   created_at: number;
 }
 
+export interface LatencyMetric {
+  count: number;
+  lastMs: number | null;
+  avgMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
 export interface Latency {
   samples: number;
   lastTtftMs: number | null;
   averageTtftMs: number | null;
+  ttft?: LatencyMetric;
+  turn?: LatencyMetric;
+  bargeInCutover?: LatencyMetric;
 }
 
 /** Call figures over the whole case, counted by the server across every relay frame. */
@@ -181,7 +192,7 @@ export interface AuditLog {
     interruptions: number;
   };
   redaction: Record<'phoneNumbers' | 'credentials' | 'identifiers' | 'frames', string>;
-  wire: WireStats & { frameCounts: Record<string, number>; truncated: boolean };
+  wire: WireStats & { frameCounts: Record<string, number>; truncated: boolean; latency?: Latency };
   frames: {
     seq: number;
     at: string;
@@ -256,6 +267,8 @@ export interface Rollback {
   turnId: number;
   spokenPrefix: string;
   unheardChars: number;
+  /** Server-measured cutover latency in milliseconds, when reported. */
+  cutoverMs?: number;
   /** Logged text frames rewritten to hold only what was heard. */
   frames: ProtocolEvent[];
 }

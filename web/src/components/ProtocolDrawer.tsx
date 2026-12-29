@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { exportWireLog } from '../auditExport';
-import { relayTelemetry, type RelayTelemetry, type Signature } from '../telemetry';
+import {
+  formatLatencyMs, relayTelemetry, voiceWaterfall, type RelayTelemetry, type Signature, type VoiceWaterfall,
+} from '../telemetry';
 import type { Station } from '../useStation';
 
 /** Frames drawn in the raw list. Telemetry reads every frame the console holds. */
@@ -42,21 +44,31 @@ function HmacBadge({ signature }: { signature: Signature }) {
   );
 }
 
-function Telemetry({ readings, provider }: { readings: RelayTelemetry; provider: string }) {
-  const ms = (value: number | null) => (value === null ? '—' : `${value} ms`);
+function Telemetry({ readings, waterfall, provider }: {
+  readings: RelayTelemetry; waterfall: VoiceWaterfall; provider: string;
+}) {
   const { lastSwitch, dtmfKeys } = readings;
+  const ttftDisplay = waterfall.ttftLastMs ?? readings.lastTtftMs;
+  const scale = Math.max(40, waterfall.turnP50Ms ?? 0, waterfall.turnLastMs ?? 0, ttftDisplay ?? 0, waterfall.cutoverLastMs ?? 0);
+  const pct = (value: number | null) => (value === null ? 0 : Math.max(5, Math.min(100, Math.round((value / scale) * 100))));
+  const avgSub = waterfall.ttftP50Ms !== null && waterfall.ttftP95Ms !== null
+    ? `p50 ${waterfall.ttftP50Ms} · p95 ${waterfall.ttftP95Ms}`
+    : `${readings.ttftSamples} timed ${readings.ttftSamples === 1 ? 'reply' : 'replies'}`;
+  const cutSub = waterfall.cutoverLastMs !== null
+    ? `${readings.rolledBackChars} ch · cut ${formatLatencyMs(waterfall.cutoverLastMs)}`
+    : `${readings.rolledBackChars} chars cut`;
   return (
     <section className="telemetry" aria-label="Live ConversationRelay telemetry">
       <dl>
-        <div><dt>Last TTFT</dt><dd>{ms(readings.lastTtftMs)}<small>to first token</small></dd></div>
+        <div><dt>Last TTFT</dt><dd>{formatLatencyMs(ttftDisplay)}<small>to first token</small></dd></div>
         <div>
           <dt>Avg TTFT</dt>
           <dd>
-            {ms(readings.averageTtftMs)}
-            <small>{readings.ttftSamples} timed {readings.ttftSamples === 1 ? 'reply' : 'replies'}</small>
+            {formatLatencyMs(readings.averageTtftMs)}
+            <small>{avgSub}</small>
           </dd>
         </div>
-        <div><dt>Barge-in rollbacks</dt><dd>{readings.rollbacks}<small>{readings.rolledBackChars} chars cut</small></dd></div>
+        <div><dt>Barge-in rollbacks</dt><dd>{readings.rollbacks}<small>{cutSub}</small></dd></div>
         <div>
           <dt>Language switches</dt>
           <dd>{readings.languageSwitches}<small>{lastSwitch ? `last ${lastSwitch.from} → ${lastSwitch.to}` : 'en-US so far'}</small></dd>
@@ -66,8 +78,28 @@ function Telemetry({ readings, provider }: { readings: RelayTelemetry; provider:
           <dd>{dtmfKeys.slice(-16).split('').join(' ') || '—'}</dd>
         </div>
         <div><dt>Dialogue</dt><dd>{provider}</dd></div>
+        <div className="wf-gauge" data-wf="station9">
+          <dt>Voice link waterfall · p50 / last</dt>
+          <dd className="wf-grid">
+            <span className="wf-cell">
+              <em>TTFT</em>
+              <i className="wf-track"><b className="wf-fill wf-ttft" style={{ width: `${pct(ttftDisplay)}%` }} /></i>
+              <u>{formatLatencyMs(ttftDisplay)}</u>
+            </span>
+            <span className="wf-cell">
+              <em>TURN</em>
+              <i className="wf-track"><b className="wf-fill wf-turn" style={{ width: `${pct(waterfall.turnP50Ms ?? waterfall.turnLastMs)}%` }} /></i>
+              <u>{formatLatencyMs(waterfall.turnP50Ms ?? waterfall.turnLastMs)}</u>
+            </span>
+            <span className="wf-cell">
+              <em>CUT</em>
+              <i className="wf-track"><b className="wf-fill wf-cut" style={{ width: `${pct(waterfall.cutoverLastMs)}%` }} /></i>
+              <u>{formatLatencyMs(waterfall.cutoverLastMs)}</u>
+            </span>
+          </dd>
+        </div>
       </dl>
-      <p className="mono">Computed live from {readings.frames} relay frames and the replies they carried.</p>
+      <p className="mono">Computed live from {readings.frames} relay frames and server-timed turns.</p>
     </section>
   );
 }
@@ -105,7 +137,9 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
   const [key, setKey] = useState('');
   const { snapshot, events, health, watch = 'off', liveCalls = [] } = station;
   const shown = events.filter((event) => !(hideTokens && event.frame_type === 'text')).reverse();
-  const readings = relayTelemetry(events, snapshot?.transcripts ?? []);
+  const turns = snapshot?.transcripts ?? [];
+  const readings = relayTelemetry(events, turns);
+  const waterfall = voiceWaterfall(turns, snapshot?.latency);
 
   const follow = (event: FormEvent) => {
     event.preventDefault();
@@ -119,7 +153,7 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
   return (
     <Sheet title="Protocol Inspector" className="drawer" onClose={onClose}
       badge={<HmacBadge signature={readings.signature} />}
-      masthead={<Telemetry readings={readings} provider={health?.llmProvider ?? 'Unknown'} />}>
+      masthead={<Telemetry readings={readings} waterfall={waterfall} provider={health?.llmProvider ?? 'Unknown'} />}>
       <form className="operator" onSubmit={follow}>
         <label htmlFor="console-key">
           <strong>Watch Twilio calls</strong> · real phone calls only, never the browser simulator. Read-only, with

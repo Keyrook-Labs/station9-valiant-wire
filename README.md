@@ -6,8 +6,8 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-306%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.8.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-311%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.9.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
@@ -47,7 +47,12 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 
 Open the console and press **Watch call** beside the number (or **Protocol Inspector → Watch Twilio calls → Watch**). No key is needed. The feed carries real phone calls only, never browser simulator or Voice SDK ones, read-only and masked: an opaque `live-…` id stands in for the caller, and CallSids and numbers are redacted. The first call to attach is pinned (**Pinned to Call 3F9A**), so another visitor's Guided Replay or call cannot take over your screen. **Switch** moves between live calls, **Unpin** returns to your own case, and **Copy link** gives a `?session=…` link to the pinned call. Set `PUBLIC_LIVE_VIEW=false` to turn keyless viewing off.
 
-### What's new in v1.8
+### What's new in v1.9
+
+- **Voice link latency & barge-in cutover waterfall.** Server-side `VoiceLatencyTracker` measures rolling `p50`/`p95` TTFT, full turn duration, and barge-in cutover latency on `/ws/relay` and `/ws/sim`, rendered directly in the **Protocol Inspector** waterfall gauge (`TTFT` / `TURN` / `CUT`), included in `station9.audit/v1` wire exports, and stamped into Section 4 of the A4 **Case Dossier** and Markdown **Case Brief**.
+- **Secret-free `/api/preflight` & `JUDGE.md`.** `GET /api/preflight` checks Twilio HMAC enforcement, HTTPS `/ws/relay`, Voice JS SDK token readiness, outbound guard, LLM provider, non-polluting SQLite WAL writeability, and all 5 procedural `.wav` cues without ever returning secrets or phone numbers. See [`JUDGE.md`](JUDGE.md) for the 30-second judge verification guide.
+
+### What was new in v1.8
 
 - **Heard-only provenance.** A barge-in withholds every clue and vault digit cut off before it was spoken, on the server and in every view and export. Lines queued behind the cut one are treated as never played. On a phone call, key presses and hang-ups, which Twilio does not report as interrupts, are timed.
 - **Cross-examine Viktor.** Accuse him in your own words. Weak or unheard evidence earns a specific rebuttal; the two heard exhibits that contradict him earn an admission. The console's **Cross-Exam** strip shows the verdict and the dossier records the two exhibits. In the browser, pick exhibit chips and press **Accuse**.
@@ -156,10 +161,10 @@ Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook,
 ## Running Tests
 
 ```bash
-# Backend: 155 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, heard-only provenance and barge-in rollback, the cross-examination and vault clearance, phone-number and SID redaction before storage and broadcast, the PSTN-only live feed and read-only views, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns, safe digit provenance, audit schema, SIM- id isolation and attempted hijacks of a live signed call)
+# Backend: 158 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, heard-only provenance and barge-in rollback, the cross-examination and vault clearance, phone-number and SID redaction before storage and broadcast, the PSTN-only live feed and read-only views, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns, safe digit provenance, audit schema, VoiceLatencyTracker percentiles, secret-free /api/preflight, SIM- id isolation and attempted hijacks of a live signed call)
 .venv/bin/pytest -v
 
-# Frontend: TypeScript strict check + 151 Vitest tests (unheard words kept out of every view, session pinning, cross-examination panel, ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry, lock proofs, incident dossier, beat stepper, wire log export, keyboard router, case brief spoilers, redaction and Markdown escaping)
+# Frontend: TypeScript strict check + 153 Vitest tests (unheard words kept out of every view, session pinning, cross-examination panel, ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry & voice link waterfall, lock proofs, incident dossier, beat stepper, wire log export, keyboard router, case brief spoilers, redaction and Markdown escaping)
 cd web && npm run typecheck && npm test
 ```
 

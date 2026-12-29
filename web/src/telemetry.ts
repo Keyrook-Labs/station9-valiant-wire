@@ -1,4 +1,4 @@
-import type { Language, ProtocolEvent, TranscriptTurn } from './types';
+import type { Language, Latency, ProtocolEvent, TranscriptTurn } from './types';
 
 /** Protocol frames the console holds, so telemetry covers a whole case and not only its last replies. */
 export const FRAMES_KEPT = 2000;
@@ -18,6 +18,59 @@ export interface RelayTelemetry {
   /** Every key the caller pressed, in order. */
   dtmfKeys: string;
   signature: Signature;
+}
+
+export interface VoiceWaterfall {
+  ttftLastMs: number | null;
+  ttftP50Ms: number | null;
+  ttftP95Ms: number | null;
+  turnLastMs: number | null;
+  turnP50Ms: number | null;
+  turnP95Ms: number | null;
+  cutoverLastMs: number | null;
+  cutoverP50Ms: number | null;
+  cutoverCount: number;
+}
+
+/** Nearest-rank percentile in milliseconds, rounded to 1 decimal place. */
+export function percentileMs(samples: readonly number[], p: number): number | null {
+  if (!samples.length) return null;
+  const ordered = [...samples].sort((a, b) => a - b);
+  const idx = Math.max(0, Math.min(ordered.length - 1, Math.ceil((p / 100) * ordered.length) - 1));
+  return Math.round(ordered[idx] * 10) / 10;
+}
+
+/** Compact millisecond formatting matching recessed hardware gauges. */
+export function formatLatencyMs(value: number | null): string {
+  if (value === null) return '—';
+  if (value > 0 && value < 1) return '<1 ms';
+  if (value >= 100) return `${Math.round(value)} ms`;
+  return `${Math.round(value * 10) / 10} ms`;
+}
+
+/**
+ * Combines server-measured TTFT, full turn duration, and barge-in cutover percentiles with
+ * transcript-level fallback so the Protocol Inspector waterfall works offline and live.
+ */
+export function voiceWaterfall(
+  turns: readonly TranscriptTurn[],
+  latency?: Latency | null,
+): VoiceWaterfall {
+  const turnTtfts = turns.flatMap((turn) => (turn.latency_ms === null ? [] : [turn.latency_ms]));
+  const ttft = latency?.ttft;
+  const turn = latency?.turn;
+  const cutover = latency?.bargeInCutover;
+  return {
+    ttftLastMs: ttft?.lastMs ?? latency?.lastTtftMs ?? turnTtfts.at(-1) ?? null,
+    ttftP50Ms: ttft?.p50Ms ?? percentileMs(turnTtfts, 50),
+    ttftP95Ms: ttft?.p95Ms ?? percentileMs(turnTtfts, 95),
+    turnLastMs: turn?.lastMs ?? null,
+    turnP50Ms: turn?.p50Ms ?? null,
+    turnP95Ms: turn?.p95Ms ?? null,
+    cutoverLastMs: cutover?.lastMs ?? null,
+    cutoverP50Ms: cutover?.p50Ms ?? null,
+    cutoverCount: cutover?.count ?? 0,
+  };
 }
 
 /**

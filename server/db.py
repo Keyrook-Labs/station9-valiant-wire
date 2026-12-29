@@ -280,6 +280,23 @@ class Database:
             conn.execute("DELETE FROM case_log WHERE caller_hash=?", (caller_hash,))
             conn.execute("DELETE FROM callers WHERE caller_hash=?", (caller_hash,))
 
+    def probe_write(self) -> dict:
+        """Non-polluting write check against SQLite WAL for GET /api/preflight."""
+        try:
+            conn = sqlite3.connect(self.path, timeout=5)
+            try:
+                mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("CREATE TEMP TABLE IF NOT EXISTS _preflight_probe (ok INTEGER)")
+                conn.execute("INSERT INTO _preflight_probe VALUES (1)")
+                conn.execute("DROP TABLE _preflight_probe")
+                conn.rollback()
+                return {"journal_mode": str(mode).lower(), "writable": True, "ready": True}
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return {"journal_mode": "unknown", "writable": False, "ready": False}
+
     def check_rate_limits(self, limits: dict[str, int], *, seconds: int = 3600,
                           now: int | None = None) -> tuple[bool, int]:
         """Reserve all budgets together using a fixed UTC window."""

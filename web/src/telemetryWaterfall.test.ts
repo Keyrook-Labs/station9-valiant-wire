@@ -1,0 +1,46 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { ALL_CLUES, caseSnapshot } from './caseFixture';
+import { ProtocolDrawer } from './components/ProtocolDrawer';
+import { buildDossier } from './dossier';
+import { formatLatencyMs, percentileMs, voiceWaterfall } from './telemetry';
+import type { Station } from './useStation';
+
+describe('voice link waterfall telemetry', () => {
+  it('computes nearest-rank percentiles and formats sub-millisecond readings cleanly', () => {
+    expect(percentileMs([], 50)).toBeNull();
+    expect(percentileMs([12, 18, 25, 42], 50)).toBe(18);
+    expect(percentileMs([12, 18, 25, 42], 95)).toBe(42);
+    expect(formatLatencyMs(null)).toBe('—');
+    expect(formatLatencyMs(0.4)).toBe('<1 ms');
+    expect(formatLatencyMs(14.6)).toBe('14.6 ms');
+  });
+
+  it('renders live TTFT p50/p95, turn duration, and barge-in cutover inside ProtocolDrawer and CaseDossier', () => {
+    const snap = caseSnapshot(ALL_CLUES, { interruptions: 1 });
+    snap.latency = {
+      samples: 3,
+      lastTtftMs: 21,
+      averageTtftMs: 18,
+      ttft: { count: 3, lastMs: 21, avgMs: 18, p50Ms: 19, p95Ms: 21 },
+      turn: { count: 3, lastMs: 74, avgMs: 68, p50Ms: 66, p95Ms: 74 },
+      bargeInCutover: { count: 1, lastMs: 1.4, avgMs: 1.4, p50Ms: 1.4, p95Ms: 1.4 },
+    };
+
+    const wf = voiceWaterfall(snap.transcripts, snap.latency);
+    expect(wf).toMatchObject({ ttftP50Ms: 19, ttftP95Ms: 21, turnP50Ms: 66, cutoverLastMs: 1.4, cutoverCount: 1 });
+
+    const html = renderToStaticMarkup(createElement(ProtocolDrawer, {
+      station: { snapshot: snap, events: [], health: { llmProvider: 'mock', liveView: true }, watch: 'off' } as unknown as Station,
+      onClose: () => undefined,
+    }));
+    expect(html).toContain('Voice link waterfall');
+    expect(html).toContain('p50 19 · p95 21');
+    expect(html).toContain('66 ms');
+    expect(html).toContain('cut 1.4 ms');
+
+    const dossier = buildDossier(snap, 76_500_000);
+    expect(dossier.telemetry.some(([label, value]) => label === 'Voice link latency' && value.includes('TTFT p50 19 / p95 21 ms') && value.includes('Turn p50 66 ms') && value.includes('Cutover 1.4 ms'))).toBe(true);
+  });
+});
