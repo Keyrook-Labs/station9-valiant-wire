@@ -8,7 +8,7 @@ import { isUnsaved, utcStamp } from './components/InterceptTranscript';
 import {
   CALLOUTS, CHART_HEIGHT, CHART_PLOTS, CHART_WIDTH, FIXED_LABELS, labelBox, overlaps, plotted,
 } from './components/NauticalChart';
-import { FIELD_NOTES, cordPath, patchDigits } from './components/SwitchboardPanel';
+import { FIELD_NOTES, cordPath, patchDigits, visibleFieldNotes } from './components/SwitchboardPanel';
 import { JOLT_MS, VU_MAX_DB, VU_MIN_DB, needleAngle, reelSpeed, vuLevel } from './components/TapeDeck';
 import {
   SESSION_KEY, TokenAssembler, getSessionId, isValidSessionId, newCallSid, parseRelayFrame,
@@ -202,6 +202,9 @@ describe('hardware deck', () => {
       for (const lead of leads) expect(Boolean(lead.prompt) !== Boolean(lead.digits)).toBe(true);
     }
     expect(FIELD_NOTES['3'][0].digits?.join('')).toBe('*7419');
+    expect(visibleFieldNotes('3', false)).toEqual([]);
+    expect(visibleFieldNotes('3', true)).toEqual(FIELD_NOTES['3']);
+    expect(visibleFieldNotes('0', false)).toEqual(FIELD_NOTES['0']);
   });
 
   it('leaves the vault with star, pound, extension and patches directly elsewhere', () => {

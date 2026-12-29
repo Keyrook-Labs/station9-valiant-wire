@@ -186,13 +186,23 @@ function PatchBay({ active, live, onPatch }: { active: Extension; live: boolean;
   );
 }
 
-function FieldNotes({ extension, canTalk, inCall, onSay, onDial }: {
-  extension: Extension; canTalk: boolean; inCall: boolean; onSay: (prompt: string) => void; onDial: (digits: DtmfKey[]) => void;
+/** Field-note leads for an extension; hides the Vault quick-dial PIN until all 4 lock digits are earned. */
+export function visibleFieldNotes(extension: Extension, vaultReady: boolean): Lead[] {
+  if (extension === '3' && !vaultReady) return [];
+  return FIELD_NOTES[extension];
+}
+
+function FieldNotes({ extension, canTalk, inCall, vaultReady, onSay, onDial }: {
+  extension: Extension; canTalk: boolean; inCall: boolean; vaultReady: boolean;
+  onSay: (prompt: string) => void; onDial: (digits: DtmfKey[]) => void;
 }) {
+  const leads = visibleFieldNotes(extension, vaultReady);
   return (
     <p className="field-notes" aria-label={`Field notes for extension ${extension}`}>
       <span className="field-notes-label">Field notes</span>
-      {FIELD_NOTES[extension].map((lead, index) => (
+      {leads.length === 0 ? (
+        <span className="lead-locked">Unlock D1–D4 on Exts 1–2, or key 4 digits</span>
+      ) : leads.map((lead, index) => (
         <span key={lead.label}>
           {index > 0 && <span className="sep" aria-hidden="true">·</span>}
           <button
@@ -244,6 +254,8 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
   const webrtcReady = station.health?.voiceSdkConfigured === true;
   const buffer = state?.vaultBuffer ?? '';
   const solved = state?.caseSolved === true;
+  const proofs = safeProofs(snapshot);
+  const vaultReady = solved || (proofs.length === 4 && proofs.every((p) => p.digit !== null));
 
   useEffect(() => () => timers.current.forEach((timer) => clearTimeout(timer)), []);
 
@@ -344,12 +356,12 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
           />
           <button type="submit" className="key-button" disabled={!canTalk || !draft.trim()}>Send</button>
         </form>
-        <FieldNotes extension={extension} canTalk={canTalk} inCall={inCall} onSay={station.say} onDial={dialSequence} />
+        <FieldNotes extension={extension} canTalk={canTalk} inCall={inCall} vaultReady={vaultReady} onSay={station.say} onDial={dialSequence} />
       </section>
 
       <PatchBay active={extension} live={inCall} onPatch={(id) => dialSequence(patchDigits(extension, id))} />
 
-      <LockProofs proofs={safeProofs(snapshot)} selected={selected} onPick={onPick} />
+      <LockProofs proofs={proofs} selected={selected} onPick={onPick} />
 
       <section className="dialer" aria-label="Keypad">
         <div className="keypad">

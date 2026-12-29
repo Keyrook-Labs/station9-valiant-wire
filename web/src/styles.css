@@ -220,6 +220,7 @@ input::placeholder { color: #6f675a; }
   color: #e2b878; text-decoration: underline dotted rgba(226, 184, 120, 0.6); text-underline-offset: 3px;
 }
 .lead:hover:enabled { color: var(--ink); text-decoration-style: solid; }
+.lead-locked { color: var(--muted); font-style: italic; }
 .sep { color: var(--muted); margin-right: 6px; }
 
 /* Patch bay */
