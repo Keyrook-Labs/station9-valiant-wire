@@ -6,7 +6,7 @@ import { downloadFile } from './auditExport';
 import { utcStamp } from './components/InterceptTranscript';
 import { DOSSIER_REFERENCE, buildDossier, type Dossier, type ProofRow } from './dossier';
 import { DIGIT_STATEMENTS, exhibitCode, safeProofs } from './provenance';
-import type { Language, Snapshot, TranscriptTurn } from './types';
+import type { Language, Snapshot } from './types';
 
 export const BRIEF_TYPE = 'text/markdown;charset=utf-8';
 
@@ -108,23 +108,32 @@ function cable(snapshot: Snapshot): string[] {
   const heading = '## 3. Moreau cable intercept (EN↔FR)';
   if (safeProofs(snapshot)[0].status !== 'proven') return [heading, '', 'Not yet on file.'];
   const states = DIGIT_STATEMENTS.french_cable;
-  const full = (turn: TranscriptTurn) => turn.text + (turn.interrupted_tail ?? '');
   const side = (language: Language, label: string) => {
-    const lines = snapshot.transcripts.filter(
-      (turn) => turn.role === 'assistant' && turn.extension === '1' && turn.language === language,
+    // As in the lock proofs, only words the caller heard are quoted.
+    const turn = snapshot.transcripts.find(
+      (line) => line.role === 'assistant' && line.extension === '1' && line.language === language
+        && states.test(line.text),
     );
-    // As in the lock proofs, a line the caller heard wins over one cut off before the code.
-    const heard = lines.find((turn) => states.test(turn.text));
-    const turn = heard ?? lines.find((line) => states.test(full(line)));
     if (!turn) {
       return [`**${label}** · station translation, not heard on this line`, '', `> ${md(CABLE_ON_FILE[language])}`];
     }
-    const quote = (heard ? turn.text : full(turn)).split(/(?<=[.!?…])\s+/)
+    const quote = turn.text.split(/(?<=[.!?…])\s+/)
       .filter((sentence) => states.test(sentence) || /beacon|balise/i.test(sentence)).join(' ');
-    const how = heard ? 'heard on the wire' : 'cut off before the caller heard it';
-    return [`**${label}** · ${how} · EXT 1 · ${utcStamp(turn.created_at)}`, '', `> ${md(quote)}`];
+    return [`**${label}** · heard on the wire · EXT 1 · ${utcStamp(turn.created_at)}`, '', `> ${md(quote)}`];
   };
   return [heading, '', ...side('fr-FR', 'FR'), '', ...side('en-US', 'EN')];
+}
+
+function crossExamination({ crossExam }: Dossier): string[] {
+  return [
+    `## 5. ${md(crossExam.heading)}`,
+    '',
+    ...crossExam.exhibits.map((exhibit) => `- ${md(exhibit)}`),
+    ...(crossExam.exhibits.length ? [''] : []),
+    md(crossExam.summary),
+    ...(crossExam.accusation ? ['', `**The accusation** · “${md(crossExam.accusation)}”`] : []),
+    ...(crossExam.admission ? ['', `**His admission** · “${md(crossExam.admission)}”`] : []),
+  ];
 }
 
 function contradiction({ timeline }: Dossier): string[] {
@@ -164,7 +173,9 @@ export function buildCaseBrief(snapshot: Snapshot, now: number, ref: string): st
     '',
     ...contradiction(dossier),
     '',
-    '## 5. ConversationRelay wire summary',
+    ...crossExamination(dossier),
+    '',
+    '## 6. ConversationRelay wire summary',
     '',
     ...dossier.telemetry.map(([label, value]) => `- **${md(label)}:** ${md(value)}`),
     '',
@@ -177,7 +188,7 @@ export function buildCaseBrief(snapshot: Snapshot, now: number, ref: string): st
 
 /** Builds the brief for the case on screen and downloads it. Resolves to the file name. */
 export async function exportCaseBrief(snapshot: Snapshot, { now = Date.now, save = downloadFile } = {}) {
-  const ref = await caseRef(snapshot.sessionId);
+  const ref = snapshot.caseRef ?? await caseRef(snapshot.sessionId);
   const name = caseBriefFileName(ref);
   save(name, buildCaseBrief(snapshot, now(), ref), BRIEF_TYPE);
   return name;

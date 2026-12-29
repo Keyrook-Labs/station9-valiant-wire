@@ -3,25 +3,16 @@
 import hashlib
 import json
 import os
-import re
 import secrets
 import sqlite3
 import time
-import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
-from .story import case_summary, new_state
+from .redaction import redact, redact_identifier, redact_payload
+from .story import case_summary, heard_from, new_state
 
 DEFAULT_PATH = Path(".cache/switchboard9.sqlite")
-# E.164: whole, or else spaced out, or else a short run. A spaced number is taken whole, so no tail is left.
-PHONE_IN_TEXT = re.compile(
-    r"(?<!\d)\+[1-9](?:[0-9]{7,14}(?!\d)|(?:[\s().\-]{0,2}[0-9]){6,14}(?!\d)|[0-9]{1,14}(?!\d))")
-# Characters that show nothing but can part a number or token in two: format characters (category Cf),
-# and these controls, blank marks and fillers. It covers INVISIBLE in web/src/caseBrief.ts and more.
-BLANK = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164"
-                   r"\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS callers (
     caller_hash TEXT PRIMARY KEY, call_count INTEGER NOT NULL,
@@ -56,61 +47,17 @@ def hash_caller(number: str, salt: str) -> str:
     return hashlib.sha256(f"{salt}\0{number}".encode()).hexdigest()
 
 
-def visible(text: str) -> tuple[str, list[tuple[int, int]]]:
-    """The text as it reads (NFKC, hidden characters gone) and the span of `text` behind each character."""
-    glyphs: list[list] = []
-    for index, char in enumerate(text):
-        if unicodedata.category(char) == "Cf" or BLANK.match(char):
-            continue
-        if glyphs and unicodedata.combining(char):
-            glyphs[-1][0] += char
-            glyphs[-1][2] = index + 1
-        else:
-            glyphs.append([char, index, index + 1])
-    read, spans = [], []
-    for chars, start, end in glyphs:
-        folded = unicodedata.normalize("NFKC", chars)
-        read.append(folded)
-        spans += [(start, end)] * len(folded)
-    return "".join(read), spans
+def public_turn(row) -> dict:
+    """A transcript row as the case API and console show it: only what the caller heard.
 
-
-def mask(text: str, *rules: tuple[re.Pattern[str], str]) -> str:
-    """`pattern.sub` for each `(pattern, replacement)` in turn, also matching through hidden characters.
-
-    Matches in the text as sent and as it reads are both masked. Every other character is left as it was.
+    The unheard tail of a cut line stays in SQLite. Readers get its length, never its words.
     """
-    seen = None
-    for pattern, replacement in rules:
-        found = [(match.start(), match.end(), match.expand(replacement)) for match in pattern.finditer(text)]
-        if not text.isascii() or BLANK.search(text):
-            seen = seen or visible(text)  # read once, and again only after a rule changes the text
-            read, spans = seen
-            found += [(spans[match.start()][0], spans[match.end() - 1][1], match.expand(replacement))
-                      for match in pattern.finditer(read)]
-        if not found:
-            continue
-        pieces, done = [], 0
-        for start, end, value in sorted(found, key=lambda item: (item[0], -item[1])):
-            if start >= done:
-                pieces += (text[done:start], value)
-            done = max(done, end)  # an overlapping match widens the mask before it
-        text, seen = "".join(pieces) + text[done:], None
-    return text
-
-
-def redact(text: str) -> str:
-    return mask(text, (PHONE_IN_TEXT, "[phone]"))
-
-
-def redact_payload(value):
-    if isinstance(value, str):
-        return redact(value)
-    if isinstance(value, dict):
-        return {redact(key): redact_payload(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [redact_payload(item) for item in value]
-    return value
+    turn = dict(row)
+    turn.pop("caller_hash", None)
+    tail = turn.pop("interrupted_tail", None)
+    turn.update(text=redact(turn["text"]), call_sid=redact_identifier(turn["call_sid"]),
+                cut=tail is not None, unheard_chars=len(tail or ""))
+    return turn
 
 
 class Database:
@@ -180,7 +127,7 @@ class Database:
                 INSERT INTO transcripts
                     (caller_hash, call_sid, turn_index, role, extension, text, language, latency_ms, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
-            """, (caller_hash, redact(call_sid), turn_index, role, extension, redact(text),
+            """, (caller_hash, redact_identifier(call_sid), turn_index, role, extension, redact(text),
                   language, latency_ms, time.time())).fetchone()
             return dict(row)
 
@@ -190,6 +137,23 @@ class Database:
                 UPDATE transcripts SET text=?, interrupted_tail=?
                 WHERE id=? AND caller_hash=? AND role='assistant'
             """, (redact(text), redact(tail) if tail is not None else None, turn_id, caller_hash))
+
+    def rewrite_tokens(self, caller_hash: str, tokens: dict[int, str]) -> list[dict]:
+        """Cuts logged text frames back to what was heard. Returns the rewritten events."""
+        events = []
+        with self.connect() as conn:
+            for event_id, token in tokens.items():
+                row = conn.execute("""
+                    SELECT * FROM protocol_events WHERE id=? AND caller_hash=? AND frame_type='text'
+                """, (event_id, caller_hash)).fetchone()
+                if not row:
+                    continue
+                payload = json.loads(row["payload_json"]) | {"token": redact(token), "unheard": True}
+                conn.execute("UPDATE protocol_events SET payload_json=? WHERE id=?",
+                             (json.dumps(payload, ensure_ascii=False), event_id))
+                events.append(dict(id=row["id"], direction=row["direction"], frame_type="text",
+                                   payload=payload, created_at=row["created_at"]))
+        return events
 
     def log_frame(self, caller_hash: str, direction: str, frame: dict) -> dict:
         payload = redact_payload(frame)
@@ -210,6 +174,12 @@ class Database:
                 INSERT INTO case_log (caller_hash, call_no, kind, ref, via, previous, turn_id, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (caller_hash, call_no, kind, ref, via, previous, turn_id, time.time()))
+
+    def unfile_case(self, caller_hash: str, kind: str, ref: str, turn_id: int) -> None:
+        """Takes back a clue the caller cut off before hearing."""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM case_log WHERE caller_hash=? AND kind=? AND ref=? AND turn_id=?",
+                         (caller_hash, kind, ref, turn_id))
 
     def audit_rows(self, caller_hash: str, frame_types: tuple[str, ...], limit: int):
         """Everything the audit export reads, from one consistent view of the case.
@@ -233,9 +203,11 @@ class Database:
                 GROUP BY frame_type ORDER BY frame_type
             """, (caller_hash,)).fetchall()
             log = conn.execute("SELECT * FROM case_log WHERE caller_hash=? ORDER BY id", (caller_hash,)).fetchall()
+            exam = state["crossExam"]
             turns = conn.execute("""
-                SELECT * FROM transcripts WHERE id IN (SELECT turn_id FROM case_log WHERE caller_hash=?)
-            """, (caller_hash,)).fetchall()
+                SELECT * FROM transcripts WHERE caller_hash=?
+                    AND (id IN (SELECT turn_id FROM case_log WHERE caller_hash=?) OR id IN (?, ?))
+            """, (caller_hash, caller_hash, exam["accusationTurn"], exam["admissionTurn"])).fetchall()
         return (state, [dict(row) for row in reversed(frames)], {row[0]: row[1] for row in counts},
                 [dict(row) for row in log], {row["id"]: dict(row) for row in turns})
 
@@ -244,12 +216,15 @@ class Database:
             conn.execute("BEGIN")
             state = self._load(conn, caller_hash)
             # The latest 100 turns, plus any older line that filed a clue, so a lit proof keeps its line.
-            turns = [dict(row) for row in conn.execute("""
+            turns = [public_turn(row) for row in conn.execute("""
                 SELECT * FROM transcripts
                 WHERE id IN (SELECT id FROM transcripts WHERE caller_hash=? ORDER BY id DESC LIMIT 100)
                    OR id IN (SELECT turn_id FROM case_log WHERE caller_hash=?)
                 ORDER BY id
             """, (caller_hash, caller_hash)).fetchall()]
+            filed = conn.execute("""
+                SELECT turn_id, ref FROM case_log WHERE caller_hash=? AND kind='clue' AND turn_id IS NOT NULL
+            """, (caller_hash,)).fetchall()
             # Text tokens would push setup, keys and language frames out of a plain "latest 100",
             # so the latest control frames are kept too. The inspector's telemetry reads them.
             events = [dict(row) for row in conn.execute("""
@@ -259,8 +234,12 @@ class Database:
                              ORDER BY id DESC LIMIT 200)
                 ORDER BY id
             """, (caller_hash, caller_hash)).fetchall()]
+        # Where in its line each clue is first stated, so a console can show it no sooner than it is heard.
+        for turn in turns:
+            turn["establishes"] = {row["ref"]: heard_from(row["ref"], turn["text"])
+                                   for row in filed if row["turn_id"] == turn["id"]}
         for event in events:
-            event["payload"] = json.loads(event.pop("payload_json"))
+            event["payload"] = redact_payload(json.loads(event.pop("payload_json")))
         return state, turns, events
 
     def wire_stats(self, caller_hash: str, *, live: bool = False, now: float | None = None) -> dict:

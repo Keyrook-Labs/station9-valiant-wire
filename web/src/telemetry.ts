@@ -26,7 +26,7 @@ export interface RelayTelemetry {
  */
 export function relayTelemetry(events: readonly ProtocolEvent[], turns: readonly TranscriptTurn[]): RelayTelemetry {
   const latencies = turns.flatMap((turn) => (turn.latency_ms === null ? [] : [turn.latency_ms]));
-  const tails = turns.flatMap((turn) => (turn.interrupted_tail ? [turn.interrupted_tail] : []));
+  const cuts = turns.filter((turn) => turn.cut && turn.unheard_chars > 0);
   let language: Language = 'en-US';
   let languageSwitches = 0;
   let lastSwitch: RelayTelemetry['lastSwitch'] = null;
@@ -58,8 +58,8 @@ export function relayTelemetry(events: readonly ProtocolEvent[], turns: readonly
     averageTtftMs: latencies.length
       ? Math.round((latencies.reduce((sum, value) => sum + value, 0) / latencies.length) * 10) / 10 : null,
     ttftSamples: latencies.length,
-    rollbacks: tails.length,
-    rolledBackChars: tails.reduce((sum, tail) => sum + tail.length, 0),
+    rollbacks: cuts.length,
+    rolledBackChars: cuts.reduce((sum, turn) => sum + turn.unheard_chars, 0),
     languageSwitches,
     lastSwitch,
     dtmfKeys,

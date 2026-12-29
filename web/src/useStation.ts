@@ -5,6 +5,8 @@ import {
 import {
   ConsoleLiveClient, RelayClient, TokenAssembler, api, connectSoftphone, getSessionId, type Softphone,
 } from './relayClient';
+import { asHeard, newestLine, type Voicing } from './heard';
+import { forgetEnded, linkedSession, nextCall, release, shouldAttach, type Pin } from './livePin';
 import { FRAMES_KEPT } from './telemetry';
 import type {
   ConsoleMessage, DtmfKey, Extension, Health, Language, ProtocolEvent, RelayServerFrame, Snapshot,
@@ -39,6 +41,8 @@ function recognitionClass(): (new () => Recognition) | null {
 export const RING_MS = 1400;
 /** Margin after the estimated end of a reply, so the reels stop just after Twilio's voice does. */
 export const SPEECH_TAIL_MS = 1200;
+/** How often the page catches up with the voice while a reply is being spoken. */
+export const PRINT_MS = 120;
 /** A stream that stops sending tokens without `last: true` is treated as dropped after this long. */
 export const STREAM_STALL_MS = 6000;
 /** How long a cut-in holds the deck on its rolled-back caption, matching the simulator's CUT IN. */
@@ -142,11 +146,17 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   const [language, setLanguage] = useState<Language>('en-US');
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [speaking, setSpeaking] = useState(false);
-  const [canCutLast, setCanCutLast] = useState(false);
   const [listening, setListening] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
   const [notice, setNotice] = useState('');
-  const [operator, setOperator] = useState<'off' | 'connecting' | 'on'>('off');
+  /** The live feed of phone calls: whether this console is watching it. */
+  const [watch, setWatch] = useState<'off' | 'connecting' | 'on'>('off');
+  /** Phone calls on the line now, as the live feed reports them. */
+  const [liveCalls, setLiveCalls] = useState<string[]>([]);
+  const [pin, setPin] = useState<Pin | null>(() => {
+    const linked = demo ? null : linkedSession(location.search);
+    return linked ? { id: linked, source: 'link' } : null;
+  });
   const [voicePreview, setVoicePreview] = useState(false);
   const [muted, setMuted] = useState(false);
 
@@ -154,12 +164,24 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   const phone = useRef<Softphone | null>(null);
   const dialing = useRef(0);
   const consoleClient = useRef<ConsoleLiveClient | null>(null);
-  const operatorClient = useRef<ConsoleLiveClient | null>(null);
-  const followed = useRef<string | null>(null);
+  const watchClient = useRef<ConsoleLiveClient | null>(null);
+  const pinRef = useRef(pin);
+  pinRef.current = pin;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  /** Calls the viewer let go of: the watch does not take the console back to them. */
+  const released = useRef(new Set<string>());
+  const liveCallsRef = useRef<string[]>([]);
+  liveCallsRef.current = liveCalls;
   const assembler = useRef(new TokenAssembler());
   const cues = useRef(new CuePlayer());
   const speaker = useRef<Speaker | null>(null);
   speaker.current ??= new Speaker(setSpeaking, () => cues.current.idle());
+  /** Where the transcript stood when the reply now being voiced began. */
+  const replyAfter = useRef(0);
+  /** What was heard of a cut line, held until the server's trimmed line arrives. */
+  const [held, setHeld] = useState<Voicing | null>(null);
+  const [, setPrinted] = useState(0);
   const lastReply = useRef('');
   const pending = useRef<{ prompt: string; armed: boolean } | null>(null);
   const languageRef = useRef<Language>('en-US');
@@ -195,6 +217,10 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     // A rollback on a call this browser is not carrying jolts the reels again, even mid-cut.
     if (message.type === 'rollback' && !relay.current) setTake((take) => take + 1);
     if (remoteDeck.current !== before) refreshRemote();
+    if (message.type === 'rollback' && message.rollback) {
+      const rewritten = message.rollback.frames;
+      setEvents((current) => mergeEvents(current, rewritten));
+    }
     if (message.type === 'state') {
       setSnapshot(message.snapshot);
       setEvents((current) => mergeEvents(current, message.snapshot.protocolEvents));
@@ -211,10 +237,29 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     consoleClient.current?.close();
     setSnapshot(null);
     setEvents([]);
+    setHeld(null);
     remoteDeck.current = IDLE_DECK;
     refreshRemote();
-    consoleClient.current = new ConsoleLiveClient(id, onConsole, setOnline);
+    consoleClient.current = new ConsoleLiveClient(id, onConsole, setOnline, undefined,
+      () => setNotice('That call is no longer available. Unpin to return to your own case.'));
   }, [onConsole, refreshRemote]);
+
+  /** Shows one call and holds the console on it until the viewer lets go. */
+  const pinTo = useCallback((next: Pin) => {
+    pinRef.current = next;
+    setPin(next);
+    subscribe(next.id);
+  }, [subscribe]);
+
+  const clearPin = useCallback(() => {
+    if (!pinRef.current) return false;
+    release(released.current, pinRef.current, liveCallsRef.current);
+    pinRef.current = null;
+    setPin(null);
+    // A shared link pins this page load only, so letting go of it also takes it out of the address bar.
+    if (linkedSession(location.search)) history.replaceState(null, '', location.pathname);
+    return true;
+  }, []);
 
   const silence = useCallback(() => {
     speaker.current!.stop();
@@ -226,6 +271,15 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   const endCall = useCallback(() => {
     dialing.current += 1;
     unqueue();
+    // Hanging up mid-sentence leaves the rest of the line unheard, as a barge-in does.
+    const voice = speaker.current!;
+    const voicing = voice.voicing;
+    if (relay.current && voicing) {
+      const duration = voice.elapsedMs;
+      const prefix = voice.interrupt();
+      setHeld({ text: voicing.text, heard: prefix.length, after: replyAfter.current });
+      relay.current.send({ type: 'interrupt', utteranceUntilInterrupt: prefix, durationUntilInterruptMs: duration });
+    }
     relay.current?.close();
     relay.current = null;
     phone.current?.hangUp();
@@ -236,21 +290,26 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     lastReply.current = '';
     silence();
     setLive(null);
-    setCanCutLast(false);
     setListening(false);
     setPhase('idle');
   }, [silence, unqueue]);
 
   useEffect(() => {
-    subscribe(sessionId);
+    subscribe(pinRef.current?.id ?? sessionId);
     api.health().then(setHealth).catch(() => setNotice('The station server is not reachable.'));
     return () => {
       endCall();
       consoleClient.current?.close();
-      operatorClient.current?.close();
+      watchClient.current?.close();
       clearTimeout(remoteTimer.current);
     };
   }, [sessionId, subscribe, endCall]);
+
+  // Closing or leaving the page mid-sentence is a hang-up too.
+  useEffect(() => {
+    window.addEventListener('pagehide', endCall);
+    return () => window.removeEventListener('pagehide', endCall);
+  }, [endCall]);
 
   // Foley stays silent until a real click or key press, so loads and scripted replays never start sound.
   useEffect(() => {
@@ -275,6 +334,12 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   }, [snapshot]);
 
   useEffect(() => {
+    if (!speaking) return;
+    const timer = setInterval(() => setPrinted((count) => count + 1), PRINT_MS);
+    return () => clearInterval(timer);
+  }, [speaking]);
+
+  useEffect(() => {
     if (!interrupted) return;
     const timer = setTimeout(() => setInterrupted(false), 1400);
     return () => clearTimeout(timer);
@@ -288,12 +353,16 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     const voice = speaker.current!;
     if (frame.type === 'text') {
       const { text, done } = assembler.current.push(frame);
+      // The first token of a reply.
+      if (text === frame.token) {
+        replyAfter.current = newestLine(snapshotRef.current);
+        setHeld(null);
+      }
       setPhase('connected');
       const extension = snapshotRef.current?.state.activeExtension ?? '0';
       setLive({ text, extension, language: languageRef.current });
       if (done) {
         lastReply.current = text;
-        setCanCutLast(true);
         setLinesHeard((count) => count + 1);
         if (pending.current?.armed) {
           const { prompt } = pending.current;
@@ -302,8 +371,6 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
           sendPrompt(prompt);
           return;
         }
-      } else {
-        setCanCutLast(false);
       }
       voice.update(text, done);
     } else if (frame.type === 'play') {
@@ -323,15 +390,18 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   const frameHandler = useRef(onFrame);
   frameHandler.current = onFrame;
 
+  /** Back to this browser's own case, leaving whatever call was pinned. */
+  const toOwnCase = () => {
+    if (clearPin()) subscribe(sessionId);
+  };
+
   const pickUpSimulator = () => {
     setTransport('simulator');
     setPhase('ringing');
+    phaseRef.current = 'ringing';
     applyLanguage('en-US');
     setLive(null);
-    if (followed.current) {
-      followed.current = null;
-      subscribe(sessionId);
-    }
+    toOwnCase();
     const client = new RelayClient(sessionId, {
       frame: (frame) => frameHandler.current(frame),
       close: (code) => {
@@ -350,8 +420,10 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     silence();
     if (preferred === 'simulator') return pickUpSimulator();
     const attempt = ++dialing.current;
+    toOwnCase();
     setTransport('webrtc');
     setPhase('ringing');
+    phaseRef.current = 'ringing';
     try {
       const softphone = await connectSoftphone({
         accept: () => setPhase('connected'),
@@ -375,37 +447,33 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   };
 
   /** Sends the interrupt frame for what was heard and jolts the deck. */
-  const sendCut = (prefix: string, duration: number) => {
+  const sendCut = (line: string, prefix: string, duration: number) => {
+    setHeld({ text: line, heard: prefix.length, after: replyAfter.current });
     playFoley('solenoid');
     cues.current.stop();
     assembler.current.abort();
     lastReply.current = '';
-    setCanCutLast(false);
     setLive(null);
     setInterrupted(true);
     setTake((count) => count + 1);
     relay.current?.send({ type: 'interrupt', utteranceUntilInterrupt: prefix, durationUntilInterruptMs: duration });
   };
 
-  /** Sends a ConversationRelay interrupt for the reply being heard, or cuts the last one at its midpoint. */
+  /** Sends a ConversationRelay interrupt for the reply being voiced. A line heard to the end cannot be cut. */
   const interrupt = () => {
     const voice = speaker.current!;
-    if (voice.active) {
-      const duration = voice.elapsedMs;
-      sendCut(voice.interrupt(), duration);
-    } else if (canCutLast && lastReply.current) {
-      const prefix = spokenPrefix(lastReply.current, lastReply.current.length / 2);
-      voice.stop();
-      sendCut(prefix, Math.round((prefix.length / 15) * 1000));
-    }
+    const voicing = voice.voicing;
+    if (!voicing) return;
+    const duration = voice.elapsedMs;
+    sendCut(voicing.text, voice.interrupt(), duration);
   };
 
-  /** Cuts a finished reply where the voice would be at `ms`, for a beat jump that does not wait for it. */
+  /** Cuts the last reply where the voice would be at `ms`, for a script that places its cut by word. */
   const cutAt = (ms: number) => {
     if (!lastReply.current) return;
     const prefix = spokenPrefix(lastReply.current, (ms / 1000) * CHARS_PER_SECOND);
     speaker.current!.stop();
-    sendCut(prefix, ms);
+    sendCut(lastReply.current, prefix, ms);
   };
 
   const bargeIn = () => {
@@ -479,10 +547,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     setNotice('');
     try {
       const fresh = await api.reset(sessionId);
-      if (followed.current) {
-        followed.current = null;
-        subscribe(sessionId);
-      }
+      toOwnCase();
       setSnapshot(fresh);
       setEvents([]);
       setLive(null);
@@ -496,37 +561,74 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   const newCase = useCallback((id: string) => {
     endCall();
     consoleClient.current?.close();
-    operatorClient.current?.close();
-    operatorClient.current = null;
-    followed.current = null;
-    setOperator('off');
+    watchClient.current?.close();
+    watchClient.current = null;
+    clearPin();
+    released.current.clear();
+    setWatch('off');
+    setLiveCalls([]);
     setNotice('');
     setSnapshot(null);
     setEvents([]);
     applyLanguage('en-US');
     setSessionId(id);
-  }, [endCall, applyLanguage]);
+  }, [endCall, applyLanguage, clearPin]);
 
   const callOut = async (to: string, key: string) => {
     const result = await api.outbound(to, key);
-    followed.current = result.sessionId;
-    subscribe(result.sessionId);
+    pinTo({ id: result.sessionId, source: 'outbound' });
     return result;
   };
 
-  /** Operator feed: the only way to watch Twilio calls, whose session ids are server-side hashes. */
-  const followLiveCalls = (key: string) => {
-    operatorClient.current?.close();
-    setOperator('connecting');
-    operatorClient.current = new ConsoleLiveClient('live', (message) => {
-      if (message.type === 'state' && message.snapshot.active && followed.current !== message.sessionId) {
-        followed.current = message.sessionId;
-        subscribe(message.sessionId);
+  /**
+   * Watches real phone calls, never browser simulator ones. Without a key the view is read-only and masked.
+   * The first call to attach while this console is free is pinned; later ones never take it over.
+   */
+  const watchCalls = (key?: string) => {
+    watchClient.current?.close();
+    released.current.clear();
+    setLiveCalls([]);
+    setWatch('connecting');
+    watchClient.current = new ConsoleLiveClient('live', (message) => {
+      if (message.type !== 'state') return;
+      const call = { id: message.sessionId, active: message.snapshot.active };
+      forgetEnded(released.current, call);
+      setLiveCalls((calls) => (call.active
+        ? calls.includes(call.id) ? calls : [...calls, call.id]
+        : calls.filter((id) => id !== call.id)));
+      if (shouldAttach(call, pinRef.current, phaseRef.current === 'idle', released.current)) {
+        pinTo({ id: call.id, source: 'watch' });
       }
-    }, (up) => setOperator(up ? 'on' : 'off'), key);
+    }, (up) => setWatch(up ? 'on' : 'off'), key || undefined,
+    () => setNotice(key ? 'The operator key was refused.' : 'Watching live calls is turned off on this station.'));
+  };
+
+  const stopWatching = () => {
+    watchClient.current?.close();
+    watchClient.current = null;
+    setWatch('off');
+    setLiveCalls([]);
+  };
+
+  /** Lets go of the pinned call. A watch stays armed for the next new call. */
+  const unpin = () => {
+    setNotice('');
+    toOwnCase();
+  };
+
+  /** Moves the pin to another call on the line. */
+  const switchCall = () => {
+    const next = nextCall(liveCalls, pinRef.current?.id ?? null);
+    if (next) pinTo({ id: next, source: 'watch' });
   };
 
   const localCall = transport === 'simulator' && phase !== 'idle';
+  // On this browser's own calls the page keeps pace with the voice: nothing unheard is shown or credited.
+  const speakingNow = localCall ? speaker.current!.voicing : null;
+  const voicing: Voicing | null = speakingNow ? { ...speakingNow, after: replyAfter.current } : held;
+  const view = asHeard(snapshot, voicing);
+  const printedLive = live && speakingNow && speakingNow.text.startsWith(live.text)
+    ? { ...live, text: live.text.slice(0, speakingNow.heard) } : live;
   // Calls carried elsewhere (PSTN, or WebRTC followed through the operator feed) drive the deck from frames.
   const following = !localCall && snapshot?.active === true;
   const scope: ScopeMode = interrupted ? 'interrupted' : listening ? 'listening'
@@ -551,10 +653,16 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   };
 
   return {
-    sessionId, health, snapshot, events, online, phase, transport, live, speaking, listening, notice, operator,
+    sessionId, health,
+    /** The case as the caller has heard it. */
+    snapshot: view,
+    /** The case as the server holds it, for scripts that skip ahead of the voice. */
+    record: snapshot,
+    events, online, phase, transport, live: printedLive, speaking, listening, notice,
+    watch, pin, liveCalls,
     voicePreview, toggleVoicePreview, muted, toggleMute,
-    language: phase === 'idle' ? snapshot?.state.currentLanguage ?? language : language,
-    canInterrupt: transport === 'simulator' && phase !== 'idle' && (speaking || canCutLast),
+    language: phase === 'idle' ? view?.state.currentLanguage ?? language : language,
+    canInterrupt: transport === 'simulator' && phase !== 'idle' && speaking,
     micSupported: recognitionClass() !== null,
     scope, take,
     /** Milliseconds of the current reply already voiced (or timed, with OS voice off). */
@@ -564,7 +672,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     linesHeard,
     pickUp, endCall, say, sayOn, dial, dialSequence, interrupt, cutAt, startListening, stopListening, reset, newCase,
     callOut,
-    followLiveCalls, dismissNotice: () => setNotice(''),
+    watchCalls, stopWatching, unpin, switchCall, dismissNotice: () => setNotice(''),
   };
 }
 

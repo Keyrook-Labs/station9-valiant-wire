@@ -15,6 +15,8 @@ let bus: GainNode | null = null;
 
 function audioContext(): AudioContext | null {
   if (typeof AudioContext === 'undefined') return null;
+  // Before a first click or key press the browser would only keep it suspended, and warn.
+  if (typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive === false) return null;
   context ??= new AudioContext();
   if (context.state === 'suspended') void context.resume();
   return context;
@@ -312,8 +314,23 @@ export class Speaker {
     this.pump();
   }
 
+  /** The reply being voiced and how much of it has been heard, or null when nothing is being voiced. */
+  get voicing(): { text: string; heard: number } | null {
+    return this.active ? { text: this.text, heard: spokenPrefix(this.text, this.offset).length } : null;
+  }
+
+  private get silent(): boolean {
+    return this.muted || !this.synth || typeof SpeechSynthesisUtterance === 'undefined';
+  }
+
   /** Stops playback at once and returns the heard prefix. */
   interrupt(): string {
+    // The silent preview is a voice at a steady rate, so its place is read from the clock: the timer drifts,
+    // and a background tab throttles it. Never past the sentences received so far.
+    if (this.silent && this.startedAt) {
+      const byClock = wordEnd(this.text, (this.elapsedMs / 1000) * CHARS_PER_SECOND);
+      this.offset = Math.max(this.offset, Math.min(byClock, this.queued));
+    }
     const prefix = spokenPrefix(this.text, this.offset);
     this.stop();
     return prefix;
@@ -375,7 +392,7 @@ export class Speaker {
       this.halt();
       this.pump();
     };
-    const silent = this.muted || !this.synth || typeof SpeechSynthesisUtterance === 'undefined';
+    const silent = this.silent;
     let failed = silent;
     this.timer = setInterval(() => {
       const elapsed = Date.now() - began;

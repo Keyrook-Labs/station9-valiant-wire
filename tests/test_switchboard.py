@@ -16,9 +16,10 @@ from starlette.websockets import WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
 from server import audit as audit_export
-from server import llm, story
+from server import crossexam, llm, redaction, story
 from server import app as api
 from server import db as database
+from server import relay as relaying
 from server.db import Database
 from server.twilio_security import compute_twilio_signature, is_e164, verify_twilio_signature
 
@@ -38,7 +39,7 @@ def settings(monkeypatch, tmp_path):
         "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER", "TWILIO_API_KEY_SID",
         "TWILIO_API_KEY_SECRET", "TWILIO_TWIML_APP_SID", "OUTBOUND_API_KEY", "CONSOLE_API_KEY",
         "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OUTBOUND_GLOBAL_RATE_LIMIT_PER_HOUR",
-        "OUTBOUND_RATE_LIMIT_PER_HOUR", "SWITCHBOARD_CALLER_SALT",
+        "OUTBOUND_RATE_LIMIT_PER_HOUR", "SWITCHBOARD_CALLER_SALT", "PUBLIC_LIVE_VIEW",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("SWITCHBOARD_DB_PATH", str(tmp_path / "switchboard.sqlite"))
@@ -105,6 +106,58 @@ def expect_console(socket, predicate, limit=150):
     pytest.fail("Expected console event did not arrive")
 
 
+# The winning cross-examination: the wipe from his terminal against his own account of Pier Two.
+CROSS_EXAMINATION = ("You said you were on Pier Two until twenty-one thirty, "
+                     "but Tape Four was wiped from your terminal at 21:22.")
+CLEARANCE_STEPS = ("radar", "cable", "cross")
+
+
+def hear(socket, text, lang="en-US"):
+    prompt(socket, text, lang)
+    return speech(socket)[0]
+
+
+def patch(socket, extension):
+    dial(socket, extension)
+    return speech(socket)[0]
+
+
+def earn_clearance(socket, *, without=()):
+    """Gets what the vault demands, hearing each line out. Starts on extension 0 and ends on Viktor's."""
+    if "radar" not in without:
+        hear(socket, "What happened during the radar blackout?")
+    patch(socket, "1")
+    if "cable" not in without:
+        hear(socket, "Read the cable, in English.")
+    hear(socket, "Who wiped Tape 4? English please.")
+    patch(socket, "2")
+    if "cross" not in without:
+        assert "one nine" in hear(socket, CROSS_EXAMINATION)
+
+
+@pytest.fixture
+def unpaced(monkeypatch):
+    """The scripted provider without its per-token delay, for tests that send dozens of lines."""
+    regular = llm.stream_response
+
+    async def instant(reply, history, **kwargs):
+        async with aclosing(regular(reply, history, **(kwargs | {"mock_delay": 0}))) as stream:
+            async for item in stream:
+                yield item
+
+    monkeypatch.setattr(llm, "stream_response", instant)
+
+
+def leave_vault(socket, extension):
+    """Inside the vault a digit is part of a code: pound on an empty buffer, then the extension."""
+    dial(socket, f"#{extension}")
+    return speech(socket)[0]
+
+
+def cut(socket, heard):
+    socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": heard, "durationUntilInterruptMs": 900})
+
+
 def test_health_and_cors(client):
     response = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
     assert response.status_code == 200
@@ -112,7 +165,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="1.7.0")
+                                   activeCalls=0, version="1.8.0", liveView=True)
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -142,6 +195,7 @@ def test_twiml_structure(client):
     assert relay.attrib["welcomeGreeting"] == ""
     assert relay.attrib["voice"] == "en-US-Neural2-F"
     assert {element.attrib["code"] for element in relay.findall("Language")} == {"en-US", "fr-FR"}
+    assert {"Pier Two", "Tape Four", "Harbor Engineering"} <= set(relay.attrib["hints"].split(", "))
     assert relay.find("Parameter") is None
     assert PHONE not in response.text
 
@@ -209,8 +263,22 @@ def test_unsigned_pstn_rejected_but_local_simulator_can_connect(client, monkeypa
         assert state(client, client.app.state.db.identity(PHONE))["state"]["callCount"] == 0
 
 
-def test_operator_console_requires_key(client):
-    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws/console/live"):
+def closed_by_policy(client, path, **options):
+    """True when the socket is accepted and then closed with 1008, which a browser can tell from a drop."""
+    with client.websocket_connect(path, **options) as socket, pytest.raises(WebSocketDisconnect) as closed:
+        socket.receive_json()
+    return closed.value.code == 1008
+
+
+def test_live_feed_needs_no_key_but_refuses_a_wrong_one(client, monkeypatch):
+    monkeypatch.setenv("CONSOLE_API_KEY", "fixture-console-token")
+    with client.websocket_connect("/ws/console/live"):
+        pass
+    assert closed_by_policy(client, "/ws/console/live", subprotocols=["auth.wrong"])
+    monkeypatch.setenv("PUBLIC_LIVE_VIEW", "false")
+    assert client.get("/api/health").json()["liveView"] is False
+    assert closed_by_policy(client, "/ws/console/live")
+    with client.websocket_connect("/ws/console/live", subprotocols=["auth.fixture-console-token"]):
         pass
 
 
@@ -282,7 +350,7 @@ def test_mid_sentence_interrupt_cancels_stream_and_rolls_back_history(client, mo
     supplied_prefix = "I was at Pier"
 
     async def controlled_stream(reply, history, **kwargs):
-        if reply.text == story.GREETINGS["2"] and kwargs["provider"] is None:
+        if reply.text.startswith("Where was I?"):
             try:
                 yield started_prompt
                 await asyncio.Event().wait()
@@ -299,8 +367,7 @@ def test_mid_sentence_interrupt_cancels_stream_and_rolls_back_history(client, mo
         console.receive_json()
         with client.websocket_connect("/ws/relay") as relay:
             open_call(relay)
-            dial(relay, "2")
-            speech(relay)
+            patch(relay, "2")
             prompt(relay, "Where were you?")
             assert relay.receive_json() == {"type": "text", "token": started_prompt, "last": False}
             relay.send_json({"type": "interrupt", "utteranceUntilInterrupt": supplied_prefix,
@@ -309,19 +376,20 @@ def test_mid_sentence_interrupt_cancels_stream_and_rolls_back_history(client, mo
             assert cancelled.is_set()
             tail = started_prompt[len(supplied_prefix):]
             assert event["rollback"]["spokenPrefix"] == supplied_prefix
-            assert event["rollback"]["interruptedTail"] == tail
+            assert event["rollback"]["unheardChars"] == len(tail)
+            assert "interruptedTail" not in event["rollback"] and "thirty" not in json.dumps(event)
             saved = state(client)
-            assert saved["transcripts"][-1]["text"] == supplied_prefix
-            assert saved["transcripts"][-1]["interrupted_tail"] == tail
+            assert saved["transcripts"][-1] | {"text": supplied_prefix, "cut": True, "unheard_chars": len(tail)} \
+                == saved["transcripts"][-1]
+            assert "interrupted_tail" not in saved["transcripts"][-1]
             assert saved["state"]["interruptionCount"] == 1
             assert saved["state"]["suspicion"] > 0
-            assert saved["state"]["contradictions"] == ["viktor_timeline"]
-            # He has not said the reel digits yet, so they are not on file.
+            # Cutting him off is pressure, not proof: nothing is established until he is cross-examined.
+            assert saved["state"]["contradictions"] == []
             assert "vault_suffix" not in saved["state"]["unlockedClues"]
             prompt(relay, "What was that?")
             heard, _ = speech(relay)
-            assert heard.startswith("You cut me off.")
-            assert "vault_suffix" in state(client)["state"]["unlockedClues"]
+            assert heard.startswith("You cut me off.") and "one nine" not in heard
             rollback = next(turn for turn in observed_history[-1] if turn["id"] == event["rollback"]["turnId"])
             assert rollback["text"] == supplied_prefix
             assert rollback["interrupted_tail"] == tail
@@ -332,13 +400,15 @@ def test_late_interrupt_rolls_back_a_finished_reply(client):
         console.receive_json()
         with client.websocket_connect("/ws/relay") as relay:
             open_call(relay)
-            dial(relay, "2")
-            alibi, _ = speech(relay)
+            alibi = patch(relay, "2")
             prefix = alibi.split(" checking", 1)[0]
-            relay.send_json({"type": "interrupt", "utteranceUntilInterrupt": prefix})
+            cut(relay, prefix)
             event = expect_console(console, lambda msg: msg["type"] == "rollback")
-            assert event["rollback"]["interruptedTail"] == alibi[len(prefix):]
-            assert state(client)["transcripts"][-1]["text"] == prefix
+            assert event["rollback"]["unheardChars"] == len(alibi) - len(prefix)
+            saved = state(client)
+            assert saved["transcripts"][-1]["text"] == prefix
+            # "Until twenty-one thirty" was said before the cut, so the alibi stays on file.
+            assert saved["state"]["unlockedClues"] == ["viktor_alibi"]
 
 
 def test_dtmf_routes_all_extensions_and_voice_transfer(client):
@@ -379,31 +449,121 @@ def test_moreau_switches_languages_and_unlocks_archive_clues(client):
         assert state(client)["state"]["currentLanguage"] == "en-US"
 
 
-def test_viktor_confrontation_unlocks_suffix(client):
+def test_viktor_rebuts_weak_accusations_and_names_the_missing_link(client):
+    weak = [
+        ("You're lying!", "Shouting isn't evidence", []),
+        # Nobody has told this caller about the wipe yet: an unverified claim.
+        ("You wiped Tape 4 at 21:22!", "Who told you that?", []),
+        ("The radar blackout was your doing, liar.", "A radar blackout? None of that has my name on it.",
+         ["logbook_gap"]),
+        ("Tape Four was wiped from your terminal at 21:22.", "Put my own account against your clock",
+         ["tape4_erasure"]),
+        ("You said you were on Pier Two. You liar.", "nothing you've said puts me near any terminal",
+         ["viktor_alibi"]),
+    ]
     with client.websocket_connect("/ws/relay") as socket:
         open_call(socket)
-        dial(socket, "2")
-        speech(socket)
-        prompt(socket, "You're lying. Tape 4 was erased at 21:22.")
-        heard, _ = speech(socket)
-        assert "one nine" in heard
+        patch(socket, "2")
+        for attempt, (accusation, rebuttal, exhibits) in enumerate(weak, 1):
+            if attempt == 3:
+                patch(socket, "0")
+                hear(socket, "radar")
+                patch(socket, "2")
+            if attempt == 4:
+                patch(socket, "1")
+                hear(socket, "Who wiped Tape 4? English please.")
+                patch(socket, "2")
+            heard = hear(socket, accusation)
+            assert rebuttal in heard and "one nine" not in heard, heard
+            exam = state(client)["state"]["crossExam"]
+            assert (exam["status"], exam["attempts"], exam["cited"]) == ("rebuttal", attempt, exhibits)
         saved = state(client)["state"]
-        assert "viktor_timeline" in saved["contradictions"]
+        assert saved["contradictions"] == [] and "vault_suffix" not in saved["unlockedClues"]
+
+        heard = hear(socket, CROSS_EXAMINATION)
+        assert "I was never on Pier Two" in heard and "It ends in one nine." in heard
+        saved = state(client)["state"]
+        assert saved["crossExam"]["status"] == "broken"
+        assert saved["crossExam"]["cited"] == ["tape4_erasure", "viktor_alibi"]
+        assert saved["contradictions"] == ["viktor_timeline"]
         assert "vault_suffix" in saved["unlockedClues"]
-        assert saved["suspicion"] == 30
+        assert hear(socket, "Say that again?").endswith("It ends in one nine.")  # the short reprise
 
 
-def test_vault_rejects_wrong_pin_and_solves_case_on_correct_pin(client):
+@pytest.mark.parametrize("question", ["Where were you that night?", "What about the winch relays?",
+                                      "Were you on Pier Two until 21:30?"])
+def test_asking_viktor_about_his_night_is_not_an_accusation(client, question):
     with client.websocket_connect("/ws/relay") as socket:
         open_call(socket)
-        dial(socket, "3")
+        patch(socket, "2")
+        assert "I was at Pier Two until twenty-one thirty" in hear(socket, question)
+    assert state(client)["state"]["crossExam"] == story.new_exam()
+
+
+def test_viktor_only_complains_of_being_cut_off_when_he_was(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        alibi = patch(socket, "2")
+        assert hear(socket, "What was that?").startswith("I'll say it once more. I was at Pier Two")
+        cut(socket, alibi[:40])
+        assert hear(socket, "Sorry, go on.").startswith("You cut me off. Let me finish.")
+
+
+def test_an_alibi_cut_off_before_the_hour_cannot_be_cited_until_heard(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        patch(socket, "1")
+        hear(socket, "Who wiped Tape 4? English please.")
+        alibi = patch(socket, "2")
+        cut(socket, alibi.split(" until", 1)[0])
+        heard = hear(socket, CROSS_EXAMINATION)
+        assert heard.startswith("Don't talk over me. You never heard me out.") and "one nine" not in heard
+        saved = state(client)["state"]
+        assert saved["crossExam"]["status"] == "rebuttal" and saved["crossExam"]["cited"] == ["tape4_erasure"]
+        # He restated it and the caller heard him out, so now it counts.
+        assert "viktor_alibi" in saved["unlockedClues"]
+        assert "one nine" in hear(socket, CROSS_EXAMINATION)
+
+
+@pytest.mark.parametrize("words,exhibits", [
+    ("You were never on Pier 2 at 21:30", ("viktor_alibi",)),
+    ("you said you were there till half past nine", ("viktor_alibi",)),
+    ("you wiped it at nine twenty two", ("tape4_erasure",)),
+    ("tape four, twenty one twenty two, your own key", ("tape4_erasure",)),
+    ("the crate from Bergen and the radar", ("logbook_gap", "manifest_weight")),
+    ("the coastguard cable, code 74", ("french_cable",)),
+    ("The register says your terminal. Your alibi is a lie.", ("tape4_erasure", "viktor_alibi")),
+    ("How are the pumps?", ()),
+])
+def test_cross_examination_reads_citations_in_the_callers_words(words, exhibits):
+    assert crossexam.cited(words.casefold()) == exhibits
+
+
+def test_vault_refuses_a_cold_pin_and_opens_only_after_a_real_deduction(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        patch(socket, "3")
+        # Cold, on a fresh case: the right code and a wrong one get the same answer.
+        for code in (story.PIN, "0000"):
+            dial(socket, code)
+            heard, frames = speech(socket)
+            assert heard == story.LOCKOUT
+            assert play_frames(frames) == ["/audio/vault_denied.wav"]
+        saved = state(client)
+        assert saved["state"]["caseSolved"] is False and saved["state"]["unlockedClues"] == []
+        assert saved["clearance"] == dict(operatorLog=False, cableCode=False, reelNumber=False, crossExam=False)
+        assert audit(client, "investigator")["case"]["solved"] is False
+        dial(socket, "*#0")
         speech(socket)
+        earn_clearance(socket)
+        assert all(state(client)["clearance"].values())
+        patch(socket, "3")
         dial(socket, "0000")
         heard, frames = speech(socket)
         assert "Access denied" in heard
         assert play_frames(frames) == ["/audio/vault_denied.wav"]
         assert state(client)["state"]["caseSolved"] is False
-        dial(socket, "7419")
+        dial(socket, story.PIN)
         heard, frames = speech(socket)
         assert play_frames(frames) == ["/audio/vault_unlock.wav"]
         assert "Case Solved!" in heard and "Viktor Lind" in heard
@@ -414,11 +574,40 @@ def test_vault_rejects_wrong_pin_and_solves_case_on_correct_pin(client):
         assert clue["unlocked"] and "21:22" in clue["description"]
 
 
+@pytest.mark.parametrize("missing", CLEARANCE_STEPS)
+def test_vault_stays_locked_while_any_prerequisite_is_missing(client, missing):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        earn_clearance(socket, without=(missing,))
+        patch(socket, "3")
+        dial(socket, story.PIN)
+        assert speech(socket)[0] == story.LOCKOUT
+    assert state(client)["state"]["caseSolved"] is False
+
+
+def test_a_vault_verdict_cut_off_before_the_finding_does_not_close_the_case(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        earn_clearance(socket)
+        patch(socket, "3")
+        dial(socket, story.PIN)
+        verdict = speech(socket)[0]
+        cut(socket, verdict.split(" diverted", 1)[0])
+        leave_vault(socket, "0")
+        saved = state(client)
+        assert saved["state"]["caseSolved"] is False
+        assert "blackbox_tape4" not in saved["state"]["unlockedClues"]
+        patch(socket, "3")
+        dial(socket, story.PIN)
+        speech(socket)
+    assert state(client)["state"]["caseSolved"] is True
+
+
 def test_vault_star_clears_hash_submits_partial_and_hash_routes_when_empty(client):
     with client.websocket_connect("/ws/relay") as socket:
         open_call(socket)
-        dial(socket, "3")
-        speech(socket)
+        earn_clearance(socket)
+        patch(socket, "3")
         dial(socket, "00*74#")
         assert play_frames(speech(socket)[1]) == ["/audio/vault_denied.wav"]
         dial(socket, "001*7419")
@@ -648,10 +837,16 @@ def demo_lines():
     """The scripted lines of the web console's `?demo=1` guided replay, read from its source."""
     source = (api.ROOT / "web" / "src" / "demo.ts").read_text(encoding="utf-8")
     block = source.split("export const DEMO_LINES = {", 1)[1].split("};", 1)[0]
-    lines = {key: value.replace("\\'", "'") for key, value in
-             re.findall(r"(\w+): '((?:[^'\\]|\\.)*)'", block)}
-    assert set(lines) == {"maren", "cable", "tape", "confront"}
+    literal = r"'(?:[^'\\]|\\.)*'"
+    lines = {key: "".join(part[1:-1] for part in re.findall(literal, value)).replace("\\'", "'")
+             for key, value in re.findall(rf"(\w+): ((?:{literal}[\s+]*)+)", block)}
+    assert set(lines) == {"maren", "cable", "tape", "bluff", "crossExam"}
     return lines
+
+
+def demo_cut_ms(name):
+    source = (api.ROOT / "web" / "src" / "demo.ts").read_text(encoding="utf-8")
+    return int(re.search(rf"export const {name} = (\d+);", source)[1])
 
 
 def test_guided_demo_script_solves_the_case_over_the_relay(client):
@@ -674,12 +869,19 @@ def test_guided_demo_script_solves_the_case_over_the_relay(client):
 
         dial(socket, "2")
         alibi, _ = speech(socket)
-        prefix = alibi.split(" until", 1)[0]
-        assert prefix.endswith("I was at Pier Two")
-        socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": prefix, "durationUntilInterruptMs": 4400})
-        prompt(socket, lines["confront"])
-        heard, _ = speech(socket)
-        assert heard.startswith("You cut me off.") and "one nine" in heard
+        prefix = alibi.split(" the winch", 1)[0]
+        assert prefix.endswith("until twenty-one thirty, checking")
+        # The replay cuts at 15 characters a second, late enough for the hour to have been said.
+        assert story.heard("viktor_alibi", alibi[:int(demo_cut_ms("VIKTOR_CUT_MS") * 15 / 1000)])
+        cut(socket, prefix)
+        rebuttal = hear(socket, lines["bluff"])
+        assert rebuttal.startswith("Don't talk over me.") and "one nine" not in rebuttal
+        assert state(client, "demo-1a2b3c4d")["state"]["crossExam"]["status"] == "rebuttal"
+        cut(socket, rebuttal.split(" was when", 1)[0])
+        heard = hear(socket, lines["crossExam"])
+        assert heard.startswith("Stop talking over me.") and "It ends in one nine." in heard
+        exam = state(client, "demo-1a2b3c4d")["state"]["crossExam"]
+        assert (exam["status"], exam["cited"], exam["bargeIn"]) == ("broken", ["tape4_erasure", "viktor_alibi"], True)
 
         dial(socket, "3")
         speech(socket)
@@ -689,8 +891,8 @@ def test_guided_demo_script_solves_the_case_over_the_relay(client):
     saved = state(client, "demo-1a2b3c4d")
     assert saved["state"]["caseSolved"] is True
     assert saved["state"]["unlockedClues"] == list(story.CLUES)
-    cut = next(turn for turn in saved["transcripts"] if turn["interrupted_tail"])
-    assert cut["text"] == prefix and cut["interrupted_tail"].startswith(" until twenty-one thirty")
+    cuts = [turn for turn in saved["transcripts"] if turn["cut"]]
+    assert [turn["text"] for turn in cuts][0] == prefix and len(cuts) == 2
     assert [turn["language"] for turn in saved["transcripts"] if turn["role"] == "assistant"].count("fr-FR") == 2
 
 
@@ -703,28 +905,47 @@ def clue_facts():
 
 def test_console_clue_patterns_match_every_line_that_unlocks_a_clue():
     facts = clue_facts()
-    assert set(facts) == set(story.CLUES)
+    assert set(facts) == set(story.CLUES) == set(story.HEARD_FACTS)
     asked = {
         "0": ["What about the radar?", "What does the Bergen manifest say?"],
         "1": ["Read the cable, in English.", "Lisez le câble.", "Who wiped Tape 4? English please.",
               "Qui a effacé la bande quatre ?"],
-        "2": ["You're lying about 21:22."],
+        "2": ["Where were you that night?", "What was that?"],
     }
     replies = [(extension, story.mock_respond(text, story.new_state() | {"activeExtension": extension}))
                for extension, prompts in asked.items() for text in prompts]
-    replies += [("2", story.greeting("2")), ("3", story.vault_reply(story.PIN))]
+    both = story.new_state() | {"activeExtension": "2", "unlockedClues": ["tape4_erasure", "viktor_alibi"]}
+    solved = story.new_state() | {"caseSolved": True}
+    replies += [("2", story.greeting("2")), ("2", story.mock_respond(CROSS_EXAMINATION, both)),
+                ("3", story.vault_reply(story.PIN, solved))]
     unlocked = set()
     for extension, reply in replies:
         for action in reply.actions:
             if action.kind == "unlock_clue":
                 assert story.CLUES[action.value][0] == extension
                 assert facts[action.value].search(reply.text), (action.value, reply.text)
+                assert story.heard(action.value, reply.text), (action.value, reply.text)
                 unlocked.add(action.value)
     assert unlocked == set(story.CLUES)
     # Greetings only name topics. Viktor's is the exception: it states the alibi.
     for extension, line in story.GREETINGS.items():
         stated = [clue for clue, fact in facts.items() if story.CLUES[clue][0] == extension and fact.search(line)]
         assert stated == (["viktor_alibi"] if extension == "2" else [])
+
+
+@pytest.mark.parametrize("clue,line,before", [
+    ("logbook_gap", "The radar went dark at twenty-one fourteen, six minutes early.", " fourteen"),
+    ("manifest_weight", "An unlisted four-ton crate went aboard.", "-ton"),
+    ("french_cable", "The cable said code seventy-four. Divert.", "-four"),
+    ("french_cable", "Code soixante-quatorze. Déroutez le Valiant.", "-quatorze"),
+    ("tape4_erasure", "Wiped at twenty-one twenty-two from the Harbor Engineering terminal.", " Engineering"),
+    ("viktor_alibi", "I was at Pier Two until twenty-one thirty, checking.", " thirty"),
+    ("vault_suffix", "It ends in one nine.", " nine"),
+    ("blackbox_tape4", "Lind deliberately diverted MV Valiant to the rocks.", " Valiant"),
+])
+def test_a_clue_is_heard_only_once_its_fact_has_been_said(clue, line, before):
+    assert story.heard(clue, line)
+    assert not story.heard(clue, line.split(before, 1)[0])
 
 
 def test_snapshot_keeps_control_frames_behind_a_long_token_stream(client):
@@ -775,13 +996,13 @@ def guided_beats(socket):
     prompt(socket, lines["tape"], "fr-FR")
     speech(socket)
     yield "lighthouse"
-    dial(socket, "2")
-    alibi, _ = speech(socket)
-    socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": alibi.split(" until", 1)[0],
-                      "durationUntilInterruptMs": 4400})
-    prompt(socket, lines["confront"])
-    speech(socket)
-    yield "contradiction"
+    alibi = patch(socket, "2")
+    cut(socket, alibi.split(" the winch", 1)[0])
+    rebuttal = hear(socket, lines["bluff"])
+    yield "rebuttal"
+    cut(socket, rebuttal.split(" was when", 1)[0])
+    hear(socket, lines["crossExam"])
+    yield "confession"
     dial(socket, "3")
     speech(socket)
     dial(socket, "7419")
@@ -800,12 +1021,13 @@ def test_safe_digit_provenance_matches_the_story():
     assert pairs == {"french_cable": "74", "vault_suffix": "19"}
     assert set(statements) == set(pairs)
     asked = {"french_cable": ["Read the cable, in English.", "Lisez le câble."],
-             "vault_suffix": ["You're lying about 21:22."]}
+             "vault_suffix": [CROSS_EXAMINATION]}
     for clue, prompts in asked.items():
         extension = story.CLUES[clue][0]
         assert pairs[clue] in story.CLUES[clue][2]
         for text in prompts:
-            reply = story.mock_respond(text, story.new_state() | {"activeExtension": extension})
+            heard = ["tape4_erasure", "viktor_alibi"]
+            reply = story.mock_respond(text, story.new_state() | {"activeExtension": extension, "unlockedClues": heard})
             assert story.Action("unlock_clue", clue) in reply.actions
             assert statements[clue].search(reply.text), (clue, reply.text)
         # Picking up an extension never gives its digits away.
@@ -815,7 +1037,7 @@ def test_safe_digit_provenance_matches_the_story():
 def test_guided_script_puts_every_safe_digit_on_the_wire(client):
     digits, statements = safe_digits()
     with client.websocket_connect("/ws/relay") as socket:
-        assert list(guided_beats(socket)) == ["harbour", "lighthouse", "contradiction", "safe"]
+        assert list(guided_beats(socket)) == ["harbour", "lighthouse", "rebuttal", "confession", "safe"]
     saved = state(client, "demo-beats")
     for slot, _, clue, extension in digits:
         assert clue in saved["state"]["unlockedClues"], slot
@@ -826,7 +1048,7 @@ def test_guided_script_puts_every_safe_digit_on_the_wire(client):
 def test_each_beat_lands_on_evidence_that_can_be_cross_highlighted(client):
     beats = console_beats()
     assert [label for _, label, *_ in beats] == [
-        "Standby", "Harbour Check", "Lighthouse Signal", "Contradiction Caught", "Safe 7-4-1-9 Open"]
+        "Standby", "Harbour Check", "Lighthouse Signal", "Rebuttal", "Cross-Exam", "Safe 7-4-1-9 Open"]
     assert beats[0][2:] == ([], None, False)
     facts, expected = clue_facts(), []
     with client.websocket_connect("/ws/relay") as socket:
@@ -862,7 +1084,7 @@ def test_dossier_figures_while_in_progress_and_once_solved(client):
         list(beats)
         solved = state(client, "demo-beats")
         assert solved["state"]["caseSolved"] is True
-        assert solved["state"]["interruptionCount"] == 1
+        assert solved["state"]["interruptionCount"] == 2
         assert solved["wire"]["dtmfKeys"] == "1237419"
         assert solved["wire"]["extensions"] == ["0", "1", "2", "3"]
         assert solved["wire"]["seconds"] >= midway["wire"]["seconds"]
@@ -898,39 +1120,61 @@ def test_wire_time_sums_calls_and_runs_to_now_only_while_live(tmp_path, monkeypa
 def states_reel_digits(turns):
     _, statements = safe_digits()
     return any(turn["role"] == "assistant" and turn["extension"] == "2"
-               and statements["vault_suffix"].search(turn["text"] + (turn["interrupted_tail"] or "")) for turn in turns)
+               and statements["vault_suffix"].search(turn["text"]) for turn in turns)
 
 
-def test_reel_digits_are_filed_only_once_viktor_has_said_them(client):
-    """D3 and D4 follow `vault_suffix`, so no console state may hold it without the line that states it."""
+def test_cutting_viktor_off_before_his_digits_seals_them_until_he_says_them_again(client):
+    """The barge-in regression: an unheard digit is not unlocked, shown, exported or usable."""
     states = []
     with client.websocket_connect("/ws/console/investigator") as console:
         console.receive_json()
         with client.websocket_connect("/ws/relay") as relay:
             open_call(relay)
-            dial(relay, "2")
-            alibi, _ = speech(relay)
-            relay.send_json({"type": "interrupt", "utteranceUntilInterrupt": alibi.split(" until", 1)[0]})
-            expect_console(console, lambda msg: msg["type"] == "rollback")
-            cut = state(client)
-            assert cut["state"]["contradictions"] == ["viktor_timeline"]
-            assert cut["state"]["suspicion"] == 20
-            assert "vault_suffix" not in cut["state"]["unlockedClues"]
-            assert not states_reel_digits(cut["transcripts"])
+            earn_clearance(relay, without=("cross",))
+            admission = hear(relay, CROSS_EXAMINATION)
+            heard = admission.split(" It ends", 1)[0]
+            cut(relay, heard)
+            rollback = expect_console(console, lambda msg: msg["type"] == "rollback", limit=2000)
+            assert rollback["rollback"]["spokenPrefix"] == heard
+            assert "one nine" not in json.dumps(rollback)
+
+            saved = state(client)
+            assert "vault_suffix" not in saved["state"]["unlockedClues"]
+            assert saved["state"]["crossExam"]["status"] == "pending"
+            assert saved["clearance"]["reelNumber"] is False and saved["clearance"]["crossExam"] is False
+            # The caller's own argument stands. What Viktor had not yet said does not.
+            assert saved["state"]["contradictions"] == ["viktor_timeline"]
+            assert saved["transcripts"][-1]["text"] == heard and saved["transcripts"][-1]["cut"] is True
+            assert not states_reel_digits(saved["transcripts"])
+            tokens = "".join(event["payload"]["token"] for event in saved["protocolEvents"]
+                             if event["frame_type"] == "text")
+            assert "one nine" not in tokens and "one nine" not in json.dumps(saved)
+            report = audit(client, "investigator")
+            assert "one nine" not in json.dumps(report) and "rolledBack" not in json.dumps(report)
+            assert "vault_suffix" not in [step["clueId"] for step in report["clueProgression"]]
+            assert report["crossExamination"]["status"] == "pending"
+            assert report["crossExamination"]["admission"] is None
+
+            patch(relay, "3")
+            dial(relay, story.PIN)
+            assert speech(relay)[0] == story.LOCKOUT
+            leave_vault(relay, "2")
             prompt(relay, "What was that?")
-            speech(relay)
+            assert "It ends in one nine." in speech(relay)[0]
 
             def filed(msg):
                 if msg["type"] == "state":
                     states.append(msg["snapshot"])
                 return msg["type"] == "state" and "vault_suffix" in msg["snapshot"]["state"]["unlockedClues"]
 
-            expect_console(console, filed)
+            expect_console(console, filed, limit=2000)
+            patch(relay, "3")
+            dial(relay, story.PIN)
+            assert "Case Solved!" in speech(relay)[0]
     assert all(states_reel_digits(item["transcripts"]) for item in states
                if "vault_suffix" in item["state"]["unlockedClues"])
     saved = state(client)
-    # The confrontation after a cut adds no second penalty.
-    assert saved["state"]["suspicion"] == 20
+    assert saved["state"]["crossExam"]["status"] == "broken" and saved["state"]["caseSolved"] is True
     assert states_reel_digits(saved["transcripts"])
 
 
@@ -939,7 +1183,7 @@ def test_reply_cut_off_before_the_digits_files_nothing(client, monkeypatch):
 
     async def controlled_stream(reply, history, **kwargs):
         if "one nine" in reply.text:
-            yield "Who gave you that timestamp? "
+            yield "All right. All right, stop. "
             await asyncio.Event().wait()
         async with aclosing(regular_stream(reply, history, **kwargs)) as stream:
             async for item in stream:
@@ -948,24 +1192,121 @@ def test_reply_cut_off_before_the_digits_files_nothing(client, monkeypatch):
     monkeypatch.setattr(llm, "stream_response", controlled_stream)
     with client.websocket_connect("/ws/relay") as socket:
         open_call(socket)
-        dial(socket, "2")
-        speech(socket)
-        prompt(socket, "You're lying about 21:22.")
-        assert socket.receive_json()["token"] == "Who gave you that timestamp? "
-        dial(socket, "0")
-        speech(socket)
+        earn_clearance(socket, without=("cross",))
+        prompt(socket, CROSS_EXAMINATION)
+        assert socket.receive_json()["token"] == "All right. All right, stop. "
+        patch(socket, "0")
     saved = state(client)
     assert "vault_suffix" not in saved["state"]["unlockedClues"]
-    assert saved["state"]["contradictions"] == []
+    assert saved["state"]["crossExam"]["status"] == "pending"
+
+
+@pytest.mark.parametrize("request_line,fact,lang", [
+    ("Read the cable, in English.", " seventy", "en-US"),
+    ("Lisez le câble.", " soixante", "fr-FR"),
+])
+def test_cable_code_cut_before_it_is_said_stays_sealed_until_heard(client, request_line, fact, lang):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        patch(socket, "1")
+        line = hear(socket, request_line, lang)
+        cut(socket, line.split(fact, 1)[0])
+        hear(socket, "Who wiped Tape 4?", lang)
+        saved = state(client)
+        assert "french_cable" not in saved["state"]["unlockedClues"]
+        assert fact.strip() not in json.dumps([saved["transcripts"], saved["protocolEvents"]], ensure_ascii=False)
+        assert fact.strip() not in json.dumps(audit(client, "investigator"), ensure_ascii=False)
+        line = hear(socket, request_line, lang)
+        # Cut after the code: it was heard, so it stays.
+        cut(socket, line[:line.index(fact) + 25])
+        hear(socket, "Who wiped Tape 4?", lang)
+    assert "french_cable" in state(client)["state"]["unlockedClues"]
+
+
+def test_lines_queued_behind_an_interrupted_one_were_never_heard(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        first = hear(socket, "radar")
+        hear(socket, "the manifest")
+        assert state(client)["state"]["unlockedClues"] == ["logbook_gap", "manifest_weight"]
+        cut(socket, first[:14])
+        hear(socket, "Sorry, carry on.")
+    saved = state(client)
+    assert saved["state"]["unlockedClues"] == []
+    assert audit(client, "investigator")["clueProgression"] == []
+
+
+def test_the_console_learns_where_each_line_establishes_its_clues(client):
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        earn_clearance(socket)
+    saved = state(client)
+    lines = {clue: (turn["text"], at) for turn in saved["transcripts"] for clue, at in turn["establishes"].items()}
+    assert set(lines) == set(saved["state"]["unlockedClues"])
+    for clue, (text, at) in lines.items():
+        assert story.heard(clue, text[:at]) and not story.heard(clue, text[:at].rsplit(" ", 1)[0]), clue
+    text, at = lines["vault_suffix"]
+    assert text[:at].endswith("It ends in one nine.") and len(text) > at
+
+
+def test_heard_position_survives_spacing_and_punctuation():
+    line = "Station Nine, North Sea maritime watch. MV Valiant is missing."
+    assert line[:relaying.heard_through(line, "Station Nine North Sea")] == "Station Nine, North Sea"
+    assert relaying.heard_through(line, line) == len(line)
+    assert relaying.heard_through(line, "something else") is None
+    assert relaying.heard_through(line, "  ") is None
+    assert relaying.words_within(line, 10) == len("Station")
+    assert relaying.words_within(line, -5) == 0 and relaying.words_within(line, 999) == len(line)
+
+
+def test_a_key_pressed_on_a_phone_right_after_the_confession_keeps_the_digits(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    clock = [1000.0]
+    monkeypatch.setattr(relaying, "monotonic", lambda: clock[0])
+    caller = client.app.state.db.identity(PHONE)
+    with client.websocket_connect("/ws/relay", headers=twilio_headers()) as phone:
+        open_call(phone, sid=CALL_SID, session=None, callerSession=caller)
+        clock[0] += 60
+        for extension, line in (("0", "radar"), ("1", "Read the cable, in English."), ("1", "Who wiped Tape 4?"),
+                                ("2", CROSS_EXAMINATION)):
+            if extension != state(client, caller)["state"]["activeExtension"]:
+                patch(phone, extension)
+                clock[0] += 60
+            spoken = hear(phone, line)
+            clock[0] += 60
+        clock[0] -= 60
+        # A voice a little faster than the estimate has just finished the confession.
+        clock[0] += len(spoken) / 15.5
+        patch(phone, "3")
+    saved = state(client, caller)
+    assert "vault_suffix" in saved["state"]["unlockedClues"]
+    assert saved["clearance"] == dict(operatorLog=True, cableCode=True, reelNumber=True, crossExam=True)
+
+
+@pytest.mark.parametrize("ending", ["key", "hang up"])
+@pytest.mark.parametrize("listened", [False, True])
+def test_phone_cuts_twilio_does_not_report_are_timed(client, monkeypatch, ending, listened):
+    """A key press or hang-up sends no interrupt, so the server times what the voice can have said."""
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    clock = [1000.0]
+    monkeypatch.setattr(relaying, "monotonic", lambda: clock[0])
+    caller = client.app.state.db.identity(PHONE)
+    with client.websocket_connect("/ws/relay", headers=twilio_headers()) as phone:
+        open_call(phone, sid=CALL_SID, session=None, callerSession=caller)
+        patch(phone, "1")
+        hear(phone, "Read the cable, in English.")
+        clock[0] += 60 if listened else 2
+        if ending == "key":
+            patch(phone, "2")
+    saved = state(client, caller)
+    assert ("french_cable" in saved["state"]["unlockedClues"]) is listened
+    assert ("seventy-four" in json.dumps([saved["transcripts"], saved["protocolEvents"]])) is listened
 
 
 def test_snapshot_keeps_the_line_that_filed_a_clue_in_a_long_case(client):
     with client.websocket_connect("/ws/relay") as socket:
         open_call(socket)
-        dial(socket, "2")
-        speech(socket)
-        prompt(socket, "You're lying about 21:22.")
-        speech(socket)
+        earn_clearance(socket)
     db = client.app.state.db
     caller = db.identity("investigator", "simulator")
     for index in range(120):
@@ -984,15 +1325,15 @@ def audit(client, case="demo-beats"):
 
 def test_audit_schema_for_a_solved_case(client):
     with client.websocket_connect("/ws/relay") as socket:
-        assert list(guided_beats(socket)) == ["harbour", "lighthouse", "contradiction", "safe"]
+        assert list(guided_beats(socket)) == ["harbour", "lighthouse", "rebuttal", "confession", "safe"]
     report = audit(client)
     assert list(report) == ["schema", "generatedAt", "service", "case", "redaction", "wire", "frames",
-                            "clueProgression", "contradiction", "channelPatches"]
+                            "clueProgression", "contradiction", "crossExamination", "channelPatches"]
     assert report["schema"] == "station9.audit/v1"
-    assert report["service"] == {"title": story.TITLE, "version": "1.7.0"}
+    assert report["service"] == {"title": story.TITLE, "version": "1.8.0"}
     assert report["case"] == {
         "ref": report["case"]["ref"], "solved": True, "active": False, "calls": 1, "activeExtension": "3",
-        "language": "en-US", "trust": 50, "suspicion": 20, "interruptions": 1}
+        "language": "en-US", "trust": 50, "suspicion": 70, "interruptions": 2}
     assert re.fullmatch(r"case-[0-9a-f]{12}", report["case"]["ref"])
 
     frames = report["frames"]
@@ -1014,16 +1355,22 @@ def test_audit_schema_for_a_solved_case(client):
     assert [step["via"] for step in steps] == ["reply"] * 6 + ["dtmf"]
     assert all(step["at"] and step["call"] == 1 for step in steps)
     facts = clue_facts()
-    assert all(facts[step["clueId"]].search(step["line"]["text"] + (step["line"]["rolledBack"] or ""))
-               for step in steps[:-1])
-    assert steps[-1]["line"] is None
+    # Every exhibit is backed by words the caller heard.
+    assert all(facts[step["clueId"]].search(step["line"]["text"]) for step in steps)
 
+    lines = demo_lines()
     proof = report["contradiction"]
     assert proof["trigger"] == "barge_in" and proof["verified"] is True and proof["overlapMinutes"] == 8
-    assert proof["line"]["text"].endswith("I was at Pier Two")
-    assert proof["line"]["rolledBack"].startswith(" until twenty-one thirty")
+    assert proof["line"]["text"] == lines["crossExam"]
     assert [(item["witness"], item["time"], item["onFile"]) for item in proof["accounts"]] == [
         ("Moreau", "21:22", True), ("Viktor", "21:30", True)]
+
+    exam = report["crossExamination"]
+    assert (exam["status"], exam["attempts"], exam["bargeIn"], exam["exhibits"]) == (
+        "broken", 2, True, ["EX-04", "EX-05"])
+    assert exam["accusation"]["text"] == lines["crossExam"]
+    assert "It ends in one nine." in exam["admission"]["text"]
+    assert "rolledBack" not in json.dumps(report)
 
     patches = report["channelPatches"]
     assert [(patch["from"], patch["to"], patch["via"]) for patch in patches] == [
@@ -1049,19 +1396,22 @@ def test_audit_states_only_what_the_case_has_earned(client):
 def test_audit_holds_an_account_back_until_its_clue_is_on_file(client):
     with client.websocket_connect("/ws/relay") as socket:
         open_call(socket, session="demo-beats")
-        dial(socket, "2")
-        speech(socket)
-        prompt(socket, "You're lying.")
-        speech(socket)
+        patch(socket, "2")
+        hear(socket, "You're lying.")
         prompt(socket, "Transfer me to Maren")
         speech(socket)
-    report = audit(client)
-    proof = report["contradiction"]
+    assert audit(client)["contradiction"] is None
+    assert audit(client)["channelPatches"][-1] | {"at": None} == {
+        "at": None, "call": 1, "from": "2", "to": "0", "channel": "Maren Solberg", "via": "voice"}
+    # A case saved before v1.8 could hold the contradiction with only one account on file.
+    db = client.app.state.db
+    caller = db.identity("demo-beats", "simulator")
+    db.save_state(caller, db.load_state(caller) | {"contradictions": ["viktor_timeline"]})
+    db.log_case(caller, 1, "contradiction", "viktor_timeline", "reply")
+    proof = audit(client)["contradiction"]
     assert proof["trigger"] == "confrontation" and proof["verified"] is False and proof["overlapMinutes"] is None
     assert proof["accounts"][0] == {"witness": "Moreau", "clueId": "tape4_erasure", "onFile": False,
                                     "time": None, "account": None, "line": None}
-    assert report["channelPatches"][-1] | {"at": None} == {
-        "at": None, "call": 1, "from": "2", "to": "0", "channel": "Maren Solberg", "via": "voice"}
 
 
 def test_audit_masks_phone_numbers_and_credentials(client, monkeypatch):
@@ -1137,7 +1487,7 @@ SPLIT_AT_EXPORT = {
 }
 
 
-def test_audit_masks_numbers_and_tokens_split_by_invisible_characters(client, monkeypatch):
+def test_audit_masks_numbers_and_tokens_split_by_invisible_characters(client, monkeypatch, unpaced):
     monkeypatch.setenv("CONSOLE_API_KEY", "fixture-console-key")
     cases = SPLIT_NUMBERS | SPLIT_AT_EXPORT
     with client.websocket_connect("/ws/relay") as socket:
@@ -1154,12 +1504,12 @@ def test_audit_masks_numbers_and_tokens_split_by_invisible_characters(client, mo
     assert sent == [f"Note {masked} end." for masked in cases.values()]
     interrupt = next(frame for frame in frames if frame["type"] == "interrupt")
     assert interrupt["payload"]["utteranceUntilInterrupt"] == "[phone] [redacted]"
-    # E.164-style numbers are masked before they are stored, so the console never holds them either.
+    # All of them are masked before they are stored, so the console never holds them either.
     saved = state(client, "demo-beats")
     heard = [turn["text"] for turn in saved["transcripts"] if turn["role"] == "user"]
-    assert heard[:len(SPLIT_NUMBERS)] == ["Note [phone] end."] * len(SPLIT_NUMBERS)
+    assert heard == [f"Note {masked} end." for masked in cases.values()]
     logged = [event["payload"]["voicePrompt"] for event in saved["protocolEvents"] if event["frame_type"] == "prompt"]
-    assert logged[:len(SPLIT_NUMBERS)] == heard[:len(SPLIT_NUMBERS)]
+    assert logged == heard
 
 
 def test_audit_leaves_ordinary_english_and_french_exactly_as_sent(client):
@@ -1271,6 +1621,7 @@ def stored_rows(client):
     {"callSid": "SIM-ok", "customParameters": {"sessionId": "SIM-live"}},
     {"callSid": "SIM-ok", "customParameters": {"sessionId": "SIM-" + "a" * 64}},
     {"callSid": "SIM-ok", "customParameters": {"sessionId": "a" * 64}},
+    {"callSid": "SIM-ok", "customParameters": {"sessionId": "SIM-live-0123456789abcdef"}},
 ], ids=lambda claim: json.dumps(claim)[:60])
 def test_simulator_setup_refuses_every_id_without_the_sim_prefix(client, path, claim):
     assert refused(client, {"type": "setup"} | claim, path) == 1008
@@ -1374,3 +1725,190 @@ def test_case_brief_cable_on_file_is_the_story_cable():
     assert cable["fr-FR"] in french
     for fact in ("seventy-four", "Valiant", "Beacon Sector"):
         assert fact in cable["en-US"] and fact in english
+
+
+# Every way a U.S. number reaches the server from speech or a hostile client, and SIDs built at run time.
+SPOKEN_NUMBERS = [
+    "415-555-0199", "(415) 555-0199", "415 555 0199", "415.555.0199", "4155550199", "1-415-555-0199",
+    "555-0199", "555 0199", "4 1 5 5 5 5 0 1 9 9", "4, 1, 5, 5, 5, 5, 0, 1, 9, 9", "415\u2013555\u20130199",
+    "four one five five five five zero one nine nine", "four one five 555 0199", "+1 (415) 555-0199",
+    "four one five double five five oh one nine niner", "415 dash 555 dash 0199",
+    "four one five dot five five five dot zero one nine nine",
+    "415\u200b555\u200b0199", "4\u200b1\u200b5\u200b5\u200b5\u200b5\u200b0\u200b1\u200b9\u200b9",
+    "415\ufe0f555\ufe0f0199", "415\u3164555\u31640199", "415\U000e0020555\U000e00200199",
+]
+RUNTIME_SIDS = ["CA" + "5a" * 16, "AC" + "6b" * 16, "SK" + "7c" * 16, "AC" + "8d" * 8 + "\u200b" + "8d" * 8]
+
+
+def leaked(text):
+    """Phone digits or SID bodies still readable once hidden characters and grouping are removed."""
+    read = redaction.visible(text)[0]
+    squashed = re.sub(r"[\s().,\-\u2013]|dash|dot(?=\s)", "", read.lower())
+    found = [marker for marker in ("5550199", "fivefivefive", "doublefivefive", "5a5a5a5a", "6b6b6b6b", "7c7c7c7c", "8d8d8d8d")
+             if marker in squashed]
+    return found
+
+
+def stored_bytes(client):
+    path = client.app.state.db.path
+    files = [path, path.with_name(path.name + "-wal")]
+    return "".join(item.read_bytes().decode("utf-8", "ignore") for item in files if item.exists())
+
+
+def drain_until_hung_up(console):
+    messages = []
+    for _ in range(5000):
+        messages.append(console.receive_json())
+        if messages[-1]["type"] == "state" and messages[-1]["snapshot"]["active"] is False \
+                and messages[-1]["snapshot"]["state"]["callCount"]:
+            return messages
+    pytest.fail("The call never ended")
+
+
+def test_an_email_address_is_masked_and_ordinary_words_are_not():
+    assert redaction.redact("write to lind.v+1987@harbor-eng.no now") == "write to [email] now"
+    line = "Nought but two niner relays, a double gap and triple checks at 21:22."
+    assert redaction.redact(line) == line
+
+
+def test_leak_detector_reads_through_disguises():
+    for raw in SPOKEN_NUMBERS + RUNTIME_SIDS:
+        assert leaked(f"my line is {raw}."), raw
+        assert not leaked(redaction.redact(f"my line is {raw}.")), raw
+
+
+@pytest.mark.parametrize("phone_call", [False, True])
+def test_spoken_numbers_and_sids_never_reach_storage_api_or_broadcast(client, monkeypatch, unpaced, phone_call):
+    monkeypatch.setenv("CONSOLE_API_KEY", "fixture-console-token")
+    headers = LOCAL
+    if phone_call:
+        monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+        headers = twilio_headers()
+    case = client.app.state.db.identity(PHONE) if phone_call else "investigator"
+    secrets_said = SPOKEN_NUMBERS + RUNTIME_SIDS
+    with client.websocket_connect("/ws/console/live") as public, client.websocket_connect(
+            "/ws/console/live?live_only=false", subprotocols=["auth.fixture-console-token"]) as operator, \
+            client.websocket_connect(f"/ws/console/{case}") as own:
+        own.receive_json()
+        with client.websocket_connect("/ws/relay", headers=headers) as relay:
+            frame = setup_frame(sid=CALL_SID, session=None, number="+14155550199", callerSession=case) \
+                if phone_call else setup_frame()
+            relay.send_json(frame)
+            speech(relay)
+            for value in secrets_said:
+                prompt(relay, f"Call me on {value} about the radar.")
+                speech(relay)
+            relay.send_json({"type": "interrupt", "utteranceUntilInterrupt": " ".join(secrets_said)})
+            relay.send_json({"type": "error", "description": " | ".join(secrets_said),
+                             "accountSid": RUNTIME_SIDS[1], "from": "+14155550199", "number": 14155550199})
+            relay.send_json({"type": "info", "name": "debug", "value": {secrets_said[0]: RUNTIME_SIDS}})
+            relay.send_json({"type": "prompt", "voicePrompt": "partial " + secrets_said[1], "last": False,
+                             "callSid": RUNTIME_SIDS[0]})
+            patch(relay, "1")
+        broadcasts = {"own": drain_until_hung_up(own), "operator": drain_until_hung_up(operator)}
+        if phone_call:
+            broadcasts["public"] = drain_until_hung_up(public)
+    saved = state(client, case)
+    assert saved["transcripts"] and saved["protocolEvents"]
+    assert "[phone]" in json.dumps(saved) and "[redacted]" in json.dumps(saved)
+    with client.app.state.db.connect() as conn:
+        rows = [tuple(row) for table in ("transcripts", "protocol_events", "callers", "case_log")
+                for row in conn.execute(f"SELECT * FROM {table}")]
+    checked = {"rows": repr(rows), "file": stored_bytes(client),
+               "api": json.dumps(saved, ensure_ascii=False),
+               "audit": json.dumps(audit(client, case), ensure_ascii=False)}
+    checked |= {name: json.dumps(messages, ensure_ascii=False) for name, messages in broadcasts.items()}
+    for name, text in checked.items():
+        assert not leaked(text), (name, leaked(text))
+    assert CALL_SID not in checked["rows"] and CALL_SID not in checked["api"]
+
+
+def test_a_number_a_model_splits_across_tokens_is_masked_in_the_wire_log(client, monkeypatch):
+    regular_stream = llm.stream_response
+
+    async def splitting_stream(reply, history, **kwargs):
+        if "twenty-one fourteen" in reply.text:
+            for token in ["Ring ", "415", "-", "55", "5-01", "99", " or ", "four ", "one ", "five ", "five ",
+                          "five ", "five ", "zero ", "one ", "nine ", "nine ", "now."]:
+                yield token
+            yield reply.actions
+            return
+        async with aclosing(regular_stream(reply, history, **kwargs)) as stream:
+            async for item in stream:
+                yield item
+
+    monkeypatch.setattr(llm, "stream_response", splitting_stream)
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        prompt(socket, "radar")
+        heard = speech(socket)[0]
+    assert "415-555-0199" in heard  # the caller's own audio is not rewritten
+    saved = state(client)
+    logged = "".join(event["payload"]["token"] for event in saved["protocolEvents"] if event["frame_type"] == "text")
+    assert not leaked(logged) and not leaked(stored_bytes(client)) and not leaked(json.dumps(saved))
+    assert "Ring [phone] or [phone]" in logged
+
+
+def test_live_feed_carries_phone_calls_only_masked_and_read_only(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    monkeypatch.setenv("CONSOLE_API_KEY", "fixture-console-token")
+    caller = client.app.state.db.identity(PHONE)
+    with client.websocket_connect("/ws/console/live") as public, client.websocket_connect(
+            "/ws/console/live", subprotocols=["auth.fixture-console-token"]) as operator:
+        # A simulator visitor and a Voice SDK browser caller, both mid-call before the phone rings.
+        with client.websocket_connect("/ws/sim", headers=LOCAL) as sim:
+            open_call(sim, session="another-visitor")
+            patch(sim, "1")
+        with client.websocket_connect("/ws/relay", headers=twilio_headers()) as sdk:
+            sdk.send_json({"type": "setup", "callSid": "CA" + "9" * 32, "from": "client:switchboard-abc", "to": ""})
+            speech(sdk)
+        with client.websocket_connect("/ws/relay", headers=twilio_headers()) as phone:
+            open_call(phone, sid=CALL_SID, session=None, callerSession=caller)
+            hear(phone, "radar")
+            with client.websocket_connect("/ws/sim", headers=LOCAL) as sim:
+                open_call(sim, session="hijacker")
+                hear(sim, "radar")
+        seen = drain_until_hung_up(public)
+        keyed = drain_until_hung_up(operator)
+    # Everything the public feed ever delivered is the one phone call, under one opaque name.
+    views = {message["sessionId"] for message in seen}
+    assert len(views) == 1
+    view = views.pop()
+    assert re.fullmatch(r"live-[0-9a-f]{16}", view)
+    text = json.dumps(seen)
+    for private in (caller, CALL_SID, PHONE, "SIM-", "another-visitor", "hijacker", "client:"):
+        assert private not in text, private
+    assert any("logbook_gap" in message["snapshot"]["state"]["unlockedClues"]
+               for message in seen if message["type"] == "state")
+    setup = next(message["event"] for message in seen
+                 if message["type"] == "protocol" and message["event"]["frame_type"] == "setup")
+    assert setup["payload"] == {"type": "setup", "callSid": "[redacted]", "sessionId": view,
+                                "signatureVerified": True}
+    # The keyed operator sees the same phone call only, unmasked.
+    assert {message["sessionId"] for message in keyed} == {caller}
+
+    shown = client.get(f"/api/state/{view}")
+    assert shown.status_code == 200 and shown.json()["sessionId"] == view
+    assert caller not in shown.text and CALL_SID not in shown.text
+    report = client.get(f"/api/cases/{view}/audit")
+    assert report.status_code == 200 and caller not in report.text
+    assert client.post(f"/api/session/{view}/reset").status_code == 403
+    assert state(client, caller)["state"]["callCount"] == 1
+    with client.websocket_connect(f"/ws/console/{view}") as pinned:
+        first = pinned.receive_json()
+    assert first["sessionId"] == view == first["snapshot"]["sessionId"] and caller not in json.dumps(first)
+    assert client.get("/api/state/live-0123456789abcdef").status_code == 404
+    assert closed_by_policy(client, "/ws/console/live-0123456789abcdef")
+
+
+def test_an_operator_may_widen_the_feed_to_simulator_calls_but_a_viewer_may_not(client, monkeypatch):
+    monkeypatch.setenv("CONSOLE_API_KEY", "fixture-console-token")
+    with client.websocket_connect("/ws/console/live?live_only=false") as viewer, client.websocket_connect(
+            "/ws/console/live?live_only=false", subprotocols=["auth.fixture-console-token"]) as operator:
+        with client.websocket_connect("/ws/sim", headers=LOCAL) as sim:
+            open_call(sim)
+        assert operator.receive_json()["sessionId"] == client.app.state.db.identity("investigator", "simulator")
+        # Nothing from that simulator call reaches the keyless viewer, however it asks.
+        assert client.app.state.hub.subscribers["live"]
+        assert all(queue.empty() for queue in client.app.state.hub.subscribers["live"])
+        assert viewer is not None

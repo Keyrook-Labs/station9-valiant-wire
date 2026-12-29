@@ -109,6 +109,8 @@ export class ConsoleLiveClient {
     private onMessage: (message: ConsoleMessage) => void,
     private onStatus: (online: boolean) => void,
     private operatorKey?: string,
+    /** The server refused the feed: a wrong key, an expired call view or watching turned off. */
+    private onRefused?: () => void,
   ) {
     this.connect();
   }
@@ -139,7 +141,10 @@ export class ConsoleLiveClient {
       if (this.closed) return;
       this.onStatus(false);
       // 1008 is a policy rejection (bad key or id); retrying cannot succeed.
-      if (event.code === 1008) return;
+      if (event.code === 1008) {
+        this.onRefused?.();
+        return;
+      }
       this.attempts += 1;
       this.retry = setTimeout(() => this.connect(), Math.min(8000, 500 * 2 ** this.attempts));
     };

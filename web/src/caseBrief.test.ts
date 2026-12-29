@@ -63,7 +63,7 @@ describe('case brief before the case is solved', () => {
     // A case saved by v1.4 filed the reel digits on the cut itself, with no line that states them.
     const text = read(brief(caseSnapshot(['vault_suffix'], { turns: [] })));
     expect(digits(text)).toEqual(SEALED);
-    expect(text).toContain('Viktor let slip that the backup reel digits are (sealed).');
+    expect(text).toContain('Viktor gave up the backup reel digits: (sealed).');
     const cable = read(brief(caseSnapshot(['french_cable'], { turns: [] })));
     expect(cable).toContain('mentioned code (sealed) and a diversion');
     expect(cable).not.toContain('74');
@@ -76,7 +76,7 @@ describe('case brief once solved', () => {
     expect(text).toContain('- **Status:** DECLASSIFIED // STATION 9');
     expect(text.match(/\*\*EX-0\d\*\*/g)).toEqual(LEDGER.map((_, index) => `**EX-0${index + 1}**`));
     expect(digits(text)).toEqual(['D1 7', 'D2 4', 'D3 1', 'D4 9']);
-    expect(text).toContain('| D3 | 1 | EX-06 · EXT 2 Viktor Lind · 21:14:05Z · “The backup reel ends in one nine.” |');
+    expect(text).toContain('| D3 | 1 | EX-06 · EXT 2 Viktor Lind · 21:14:05Z · “It ends in one nine.” |');
     expect(text).toContain('## 4. VERIFIED 8-MINUTE TIMELINE CONTRADICTION (21:22 UTC vs 21:30 UTC)');
     expect(text).toContain('Lind claims Pier 2 until 21:30. Tape 4 was wiped at 21:22');
     for (const line of [
@@ -105,18 +105,28 @@ describe('case brief once solved', () => {
       + '> The French coastguard cable said code seventy-four. It ordered the Valiant to Beacon Sector.\n');
   });
 
-  it('says when the caller cut in before the digits', () => {
-    const cut = wireTurn(2, '1', 'Voici le câble', {
-      language: 'fr-FR', interrupted_tail: ' des garde-côtes. Code soixante-quatorze.',
-    });
+  it('quotes nothing from a cable the caller cut off before the code', () => {
+    const cut = wireTurn(2, '1', 'Voici le câble', { language: 'fr-FR', cut: true, unheard_chars: 41 });
     const text = read(brief(caseSnapshot(['french_cable'], { turns: [cut] })));
-    expect(text).toContain('**FR** · cut off before the caller heard it');
-    expect(text).toContain('Cut off before the caller heard it. |');
+    expect(digits(text)).toEqual(SEALED);
+    expect(text).toContain('## 3. Moreau cable intercept (EN↔FR)\n\nNot yet on file.');
+    expect(text).not.toContain('soixante-quatorze');
     // Asked again and heard out, the later line is the one quoted.
-    const again = wireTurn(2, '1', CABLE_FR, { language: 'fr-FR' });
+    const again = wireTurn(3, '1', CABLE_FR, { language: 'fr-FR' });
     const repeated = read(brief(caseSnapshot(['french_cable'], { turns: [cut, again] })));
-    expect(repeated).toContain('**FR** · heard on the wire · EXT 1 · 21:14:02Z');
-    expect(repeated).not.toContain('cut off before');
+    expect(repeated).toContain('**FR** · heard on the wire · EXT 1 · 21:14:03Z');
+    expect(digits(repeated)).toEqual(['D1 7', 'D2 4', 'D3 SEALED', 'D4 SEALED']);
+  });
+
+  it('records the cross-examination and renumbers the wire summary after it', () => {
+    const fresh = read(brief(caseSnapshot([])));
+    expect(fresh).toContain('## 5. CROSS-EXAMINATION · NOT ATTEMPTED\n\nNo suspect has been cross-examined.');
+    expect(fresh).toContain('## 6. ConversationRelay wire summary');
+    const broken = read(brief(caseSnapshot(ALL_CLUES, {
+      crossExam: { status: 'broken', attempts: 1, cited: ['tape4_erasure', 'viktor_alibi'], admissionTurn: 5 },
+    })));
+    expect(broken).toContain('## 5. CROSS-EXAMINATION BROKEN · LIND ADMITTED\n\n- EX-04 · tape4_erasure\n- EX-05 · viktor_alibi');
+    expect(broken).toContain('**His admission** · “');
   });
 });
 

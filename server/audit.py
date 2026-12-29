@@ -3,17 +3,15 @@
 import hashlib
 import json
 import math
-import os
-import re
 import time
 from datetime import datetime, timezone
 
 from . import story
-from .db import PHONE_IN_TEXT, Database, mask
+from .db import Database
+from .redaction import PHONE, REDACTED, redact, redact_identifier
 
 SCHEMA = "station9.audit/v1"
 FRAME_LIMIT = 2000
-REDACTED = "[redacted]"
 # The ConversationRelay control frames an export lists, and the only payload fields it carries for each.
 # Text tokens and audio cues are counted but not listed. Any other field on a frame is left out.
 FRAME_FIELDS = {
@@ -26,39 +24,14 @@ FRAME_FIELDS = {
     # Station 9 sends no `end` message: a call ends when its WebSocket closes, logged as `disconnect`.
     "disconnect": (),
 }
-SECRET_ENV = (
-    "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_API_KEY_SID", "TWILIO_API_KEY_SECRET",
-    "TWILIO_TWIML_APP_SID", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
-    "OUTBOUND_API_KEY", "CONSOLE_API_KEY", "SWITCHBOARD_CALLER_SALT",
-)
-KEYS = re.compile(
-    r"\bsk-[\w\-]{16,}"                   # OpenAI and Anthropic keys
-    r"|\bAIza[\w\-]{30,}"                 # Google keys
-    r"|\beyJ[\w\-]+\.[\w\-]+\.[\w\-]+"    # JWTs, such as a Voice SDK token
-    r"|(?<![A-Za-z0-9])[A-Za-z0-9]{32,}(?![A-Za-z0-9])"   # Twilio SIDs, auth tokens, key secrets, hashes
-)
-AUTHORIZATION = re.compile(r"\b(bearer|basic)\s+(?=[\w.~+/=\-]*\d)[\w.~+/=\-]{12,}", re.IGNORECASE)
-URL_LOGIN = re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)")
-# Speech-to-text writes numbers spaced, dashed or as words, not only in E.164.
-DIGIT_WORD = (r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine"
-              r"|zéro|un|deux|trois|quatre|cinq|sept|huit|neuf)")
-PHONES = re.compile(
-    r"(?<![\w+])(?:\+|\(\s?)?\d(?:[\s().\-]{0,2}\d){6,14}(?!\d)"
-    rf"|\b{DIGIT_WORD}(?:[\s,.\-]+{DIGIT_WORD}){{6,}}\b", re.IGNORECASE)
 
 
 def scrub(text: str, *, free_text: bool = True) -> str:
-    """Masks configured secrets, anything shaped like a Twilio or LLM credential, and phone numbers.
+    """The storage redactor, run again on the way out so rows from older versions are covered too.
 
-    Each is found even when invisible characters split it or look-alike ones spell it (`db.mask`).
     Machine identifiers pass `free_text=False`, because their digit runs are not phone numbers.
     """
-    rules = [(re.compile(re.escape(value)), REDACTED)
-             for value in (os.getenv(name, "").strip() for name in SECRET_ENV) if len(value) >= 6]
-    rules += [(URL_LOGIN, REDACTED), (AUTHORIZATION, rf"\1 {REDACTED}"), (KEYS, REDACTED), (PHONE_IN_TEXT, "[phone]")]
-    if free_text:
-        rules.append((PHONES, "[phone]"))
-    return mask(text, *rules)
+    return redact(text) if free_text else redact_identifier(text)
 
 
 def case_ref(caller_hash: str) -> str:
@@ -113,18 +86,35 @@ def build_audit(db: Database, caller_hash: str, *, active: bool, version: str) -
 
     def line(entry: dict) -> dict | None:
         turn = turns.get(entry.get("turn_id"))
+        # Only what the caller heard. A cut line says that it was cut, never what was lost.
         return turn and {
             "turnId": turn["id"], "at": iso(turn["created_at"]), "extension": turn["extension"],
             "language": turn["language"], "text": scrub(turn["text"]),
-            "rolledBack": scrub(turn["interrupted_tail"]) if turn["interrupted_tail"] else None,
+            "cut": turn["interrupted_tail"] is not None,
         }
 
     def progression(step: int, clue: str) -> dict:
         extension, title, description = story.CLUES[clue]
         entry = first.get(("clue", clue), {})
-        return {"step": step, "clueId": clue, "exhibit": f"EX-{list(story.CLUES).index(clue) + 1:02}",
+        return {"step": step, "clueId": clue, "exhibit": exhibit(clue),
                 "title": title, "extension": extension, "description": description,
                 **when(entry), "via": entry.get("via"), "line": line(entry)}
+
+    def exhibit(clue: str) -> str:
+        return f"EX-{list(story.CLUES).index(clue) + 1:02}"
+
+    def quoted(turn_id: int | None) -> dict | None:
+        return line({"turn_id": turn_id}) if turn_id is not None else None
+
+    def cross_examination() -> dict | None:
+        exam = state["crossExam"]
+        if not exam["attempts"]:
+            return None
+        return {
+            "status": exam["status"], "attempts": exam["attempts"], "bargeIn": exam["bargeIn"],
+            "exhibits": [exhibit(clue) for clue in exam["cited"] if clue in unlocked],
+            "accusation": quoted(exam["accusationTurn"]), "admission": quoted(exam["admissionTurn"]),
+        }
 
     def contradiction() -> dict | None:
         name = story.VICTOR_CONTRADICTION
@@ -140,7 +130,10 @@ def build_audit(db: Database, caller_hash: str, *, active: bool, version: str) -
         verified = all(account["onFile"] for account in accounts)
         wipe, alibi = accounts
         return {
-            "id": name, "trigger": {"barge_in": "barge_in", "reply": "confrontation"}.get(entry.get("via")),
+            "id": name,
+            # "reply" is how cases saved before v1.8 recorded a confrontation.
+            "trigger": {"barge_in": "barge_in", "accusation": "confrontation", "reply": "confrontation"}.get(
+                entry.get("via")),
             **when(entry), "line": line(entry), "accounts": accounts, "verified": verified,
             "overlapMinutes": minutes(alibi["time"]) - minutes(wipe["time"]) if verified else None,
         }
@@ -157,7 +150,7 @@ def build_audit(db: Database, caller_hash: str, *, active: bool, version: str) -
             "interruptions": state["interruptionCount"],
         },
         "redaction": {
-            "phoneNumbers": "[phone]", "credentials": REDACTED,
+            "phoneNumbers": PHONE, "credentials": REDACTED,
             "identifiers": "The session id and caller hash are replaced by case.ref.",
             "frames": "Control frames and known fields only. wire.frameCounts counts every frame type.",
         },
@@ -165,6 +158,7 @@ def build_audit(db: Database, caller_hash: str, *, active: bool, version: str) -
         "frames": [_frame(seq, row, ref) for seq, row in enumerate(frames, 1)],
         "clueProgression": [progression(step, clue) for step, clue in enumerate(unlocked, 1)],
         "contradiction": contradiction(),
+        "crossExamination": cross_examination(),
         "channelPatches": [
             {**when(entry), "from": entry["previous"], "to": entry["ref"],
              "channel": story.CHARACTERS[entry["ref"]]["name"], "via": entry["via"]}

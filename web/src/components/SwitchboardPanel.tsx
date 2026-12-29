@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { Mic, Phone, PhoneOff, VolumeX } from 'lucide-react';
 import { DTMF_KEYS } from '../audio';
 import { safeProofs } from '../provenance';
-import type { DtmfKey, Extension } from '../types';
+import type { DtmfKey, Extension, Snapshot } from '../types';
 import type { Station } from '../useStation';
 import { LockProofs } from './LockProofs';
 import { TapeDeck } from './TapeDeck';
@@ -30,9 +30,10 @@ export const FIELD_NOTES: Record<Extension, Lead[]> = {
     { label: 'Speak French: coastguard cable', prompt: 'Bonjour, lisez le câble des garde-côtes, s\'il vous plaît.' },
     { label: 'Ask: Tape 4 erasure', prompt: 'Back to English. Who wiped Tape 4?' },
   ],
+  // Accusations go through the cross-examination panel, which offers only exhibits already heard.
   '2': [
     { label: 'Ask: Pier 2 alibi', prompt: 'Where were you that night?' },
-    { label: 'Confront: 21:22 terminal wipe', prompt: 'You are lying. Tape 4 was wiped at 21:22 from your terminal.' },
+    { label: 'Ask him to repeat', prompt: 'What was that?' },
   ],
   '3': [{ label: 'Dial 7-4-1-9 on keypad', digits: ['*', '7', '4', '1', '9'] }],
 };
@@ -187,7 +188,12 @@ function PatchBay({ active, live, onPatch }: { active: Extension; live: boolean;
   );
 }
 
-/** Field-note leads for an extension; hides the Vault quick-dial PIN until all 4 lock digits are earned. */
+/** How many of the vault's four demands the case has met. */
+export function clearanceMet(snapshot: Snapshot | null): number {
+  return Object.values(snapshot?.clearance ?? {}).filter(Boolean).length;
+}
+
+/** Field-note leads for an extension; hides the Vault quick-dial PIN until the vault would accept it. */
 export function visibleFieldNotes(extension: Extension, vaultReady: boolean): Lead[] {
   if (extension === '3' && !vaultReady) return [];
   return FIELD_NOTES[extension];
@@ -202,7 +208,7 @@ function FieldNotes({ extension, canTalk, inCall, vaultReady, onSay, onDial }: {
     <p className="field-notes" aria-label={`Field notes for extension ${extension}`}>
       <span className="field-notes-label">Field notes</span>
       {leads.length === 0 ? (
-        <span className="lead-locked">Unlock D1–D4 on Exts 1–2, or key 4 digits</span>
+        <span className="lead-locked">The vault needs the radar log, the cable and a confession</span>
       ) : leads.map((lead, index) => (
         <span key={lead.label}>
           {index > 0 && <span className="sep" aria-hidden="true">·</span>}
@@ -220,7 +226,9 @@ function FieldNotes({ extension, canTalk, inCall, vaultReady, onSay, onDial }: {
   );
 }
 
-function Nixie({ buffer, solved, inVault }: { buffer: string; solved: boolean; inVault: boolean }) {
+function Nixie({ buffer, solved, inVault, met }: {
+  buffer: string; solved: boolean; inVault: boolean; met: number;
+}) {
   const shown = solved ? '7419' : buffer;
   return (
     <div className={`nixie${solved ? ' open' : ''}`}>
@@ -233,7 +241,9 @@ function Nixie({ buffer, solved, inVault }: { buffer: string; solved: boolean; i
       <p className="nixie-status mono" role="status">
         {solved ? '7 4 1 9 · OPEN' : inVault ? `${buffer.length}/4 · AUTO-SUBMIT` : 'LOCKED · PATCH EXT 3'}
       </p>
-      <p className="nixie-hint">{inVault && !solved ? '* clears the buffer.' : 'Tape 4 backup reel.'}</p>
+      <p className="nixie-hint">
+        {solved ? 'Tape 4 backup reel.' : `Clearance ${met}/4${inVault ? ' · * clears' : ''}`}
+      </p>
     </div>
   );
 }
@@ -255,7 +265,8 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
   const buffer = state?.vaultBuffer ?? '';
   const solved = state?.caseSolved === true;
   const proofs = safeProofs(snapshot);
-  const vaultReady = solved || (proofs.length === 4 && proofs.every((p) => p.digit !== null));
+  const met = clearanceMet(snapshot);
+  const vaultReady = solved || met === 4;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -309,8 +320,8 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
             onClick={station.interrupt}
             aria-label="Cut in: interrupt the speaker"
             aria-keyshortcuts="I"
-            title={station.speaking ? 'Cuts the reply at the last word you heard (key I)'
-              : station.canInterrupt ? 'Cuts the last reply at its midpoint (key I)' : 'Ready once someone speaks'}
+            title={station.canInterrupt ? 'Cuts the reply at the last word you heard (key I)'
+              : 'Ready while someone is speaking'}
           >
             <i className="cut-led" aria-hidden="true" />
             CUT IN
@@ -333,7 +344,7 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
         {extension === '3' ? (
           <p className={`vault-terminal mono${solved ? ' open' : ''}`}>
             {solved ? 'TERMINAL 9-V · TAPE 4 RELEASED · CASE FILE SEALED'
-              : `TERMINAL 9-V · LOCKED · BUFFER ${buffer.length}/4 · VOICE INPUT OFF`}
+              : `TERMINAL 9-V · ${vaultReady ? 'CLEARANCE GRANTED' : `CLEARANCE ${met}/4`} · BUFFER ${buffer.length}/4`}
           </p>
         ) : (
           <div className="meters">
@@ -371,7 +382,7 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
             </button>
           ))}
         </div>
-        <Nixie buffer={buffer} solved={solved} inVault={extension === '3'} />
+        <Nixie buffer={buffer} solved={solved} inVault={extension === '3'} met={met} />
       </section>
     </div>
   );

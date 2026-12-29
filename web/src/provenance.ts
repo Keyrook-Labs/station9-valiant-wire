@@ -37,8 +37,6 @@ export interface DigitProof {
   /** The intercept line that states the digits. Set on every proven digit and no other. */
   turn: TranscriptTurn | null;
   quote: string | null;
-  /** False when the caller cut in before the digits were spoken. */
-  heard: boolean;
 }
 
 /** A clue's exhibit badge. Exhibits carry the clue's ledger number. */
@@ -52,14 +50,12 @@ function sentence(text: string, pattern: RegExp): string | null {
   return text.split(/(?<=[.!?…])\s+/).find((part) => pattern.test(part))?.trim() ?? null;
 }
 
-/** The first line on an extension that states a fact. A line the caller heard wins over a cut tail. */
+/** The first line on an extension whose heard words state a fact. Words cut off by a barge-in never count. */
 function statingLine(turns: readonly TranscriptTurn[], extension: Extension, pattern: RegExp) {
-  const mine = turns.filter((turn) => turn.role === 'assistant' && turn.extension === extension);
-  const full = (turn: TranscriptTurn) => turn.text + (turn.interrupted_tail ?? '');
-  const heard = mine.find((turn) => pattern.test(turn.text));
-  const turn = heard ?? mine.find((item) => pattern.test(full(item)));
-  if (!turn) return { turn: null, quote: null, heard: false };
-  return { turn, quote: sentence(heard ? turn.text : full(turn), pattern), heard: Boolean(heard) };
+  const turn = turns.find(
+    (item) => item.role === 'assistant' && item.extension === extension && pattern.test(item.text),
+  );
+  return turn ? { turn, quote: sentence(turn.text, pattern) } : { turn: null, quote: null };
 }
 
 /** The four lock proofs, D1 to D4, for the case on screen. */
@@ -67,7 +63,7 @@ export function safeProofs(snapshot: Snapshot | null): DigitProof[] {
   return SAFE_DIGITS.map(({ slot, digit, clue, extension, witness }) => {
     const line = snapshot?.state.unlockedClues.includes(clue)
       ? statingLine(snapshot.transcripts, extension, DIGIT_STATEMENTS[clue])
-      : { turn: null, quote: null, heard: false };
+      : { turn: null, quote: null };
     const status: ProofStatus = line.turn ? 'proven' : snapshot?.state.caseSolved ? 'unproven' : 'sealed';
     return {
       slot, status, clue, extension, witness, ...line,

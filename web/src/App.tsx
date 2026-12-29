@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useReducer, useState } from 'react';
 import { BeatStepper } from './components/BeatStepper';
 import { CaseDossier } from './components/CaseDossier';
+import { CrossExamPanel } from './components/CrossExamPanel';
 import { EvidenceBoard } from './components/EvidenceBoard';
 import { InterceptTranscript, type Recall } from './components/InterceptTranscript';
 import { NauticalChart } from './components/NauticalChart';
 import { KEYCARD_ID, OperatorKeycard } from './components/OperatorKeycard';
+import { PinBadge } from './components/PinBadge';
 import { OutboundModal, ProtocolDrawer } from './components/ProtocolDrawer';
 import { SwitchboardPanel } from './components/SwitchboardPanel';
 import { beatsReached, isDemo, useDemo, type Beat, type BeatId } from './demo';
@@ -31,17 +33,25 @@ function Header({ station, rehearsal, onInspect, onOutbound, inspecting, keycard
   }, [confirming]);
 
   return (
-    <header className="station-header">
+    <header className={`station-header${station.pin || station.watch !== 'off' ? ' pinned' : ''}`}>
       <h1>Station 9: Valiant Wire <span>North Sea naval radio switchboard · Nov 1987</span></h1>
       <span className="status" role="status">
         <i className={`led ${status === 'On call' ? 'on' : status === 'Ringing' ? 'ringing' : status === 'Offline' ? 'off' : 'ready'}`} />
         {status}
       </span>
       <span className="badge">Call #{snapshot?.state.callCount ?? 0}</span>
-      <span className="line-id">
-        {health?.phoneNumber ? <span className="mono">{health.phoneNumber}</span> : 'Browser simulator'}
-        {health?.voiceSdkConfigured ? ' · Twilio Voice SDK ready' : ''}
-      </span>
+      {station.pin || station.watch !== 'off' ? <PinBadge station={station} /> : (
+        <span className="line-id">
+          {health?.phoneNumber ? <span className="mono">{health.phoneNumber}</span> : 'Browser simulator'}
+          {health?.voiceSdkConfigured ? ' · Twilio Voice SDK ready' : ''}
+          {health?.phoneNumber && health.liveView && (
+            <button type="button" className="watch-call" onClick={() => station.watchCalls()}
+              title="Follow your phone call here as you make it. Real phone calls only, masked and read-only.">
+              Watch call
+            </button>
+          )}
+        </span>
+      )}
       <nav>
         <button
           type="button"
@@ -60,7 +70,7 @@ function Header({ station, rehearsal, onInspect, onOutbound, inspecting, keycard
         <button
           type="button"
           className={confirming ? 'danger' : ''}
-          disabled={phase !== 'idle'}
+          disabled={phase !== 'idle' || station.pin !== null}
           onClick={() => {
             if (!confirming) return setConfirming(true);
             setConfirming(false);
@@ -168,13 +178,22 @@ export default function App() {
             turns={turns}
             live={station.live}
             rail={(
-              <BeatStepper
-                reached={beatsReached(snapshot?.state)}
-                beat={demo.beat}
-                status={demo.status}
-                fresh={fresh}
-                onJump={jump}
-              />
+              <>
+                <BeatStepper
+                  reached={beatsReached(snapshot?.state)}
+                  beat={demo.beat}
+                  status={demo.status}
+                  fresh={fresh}
+                  onJump={jump}
+                />
+                <CrossExamPanel
+                  snapshot={snapshot}
+                  canAccuse={station.phase !== 'idle' && station.transport === 'simulator' && !station.pin
+                    && snapshot?.state.activeExtension === '2'}
+                  speaking={station.speaking}
+                  onAccuse={station.say}
+                />
+              </>
             )}
             focusCut={demo.status === 'solved'}
             recall={recall}

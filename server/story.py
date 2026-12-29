@@ -1,8 +1,9 @@
 """Canonical story, dialogue, and server-owned story mutations."""
 
 import re
-from dataclasses import dataclass
-from typing import Literal
+
+from . import crossexam
+from .replies import Action, Reply, tokens
 
 TITLE = "Station 9: Valiant Wire"
 PIN = "7419"
@@ -22,12 +23,27 @@ CLUES = {
     "logbook_gap": ("0", "The radar blackout", "Radar blacked out at 21:14, six minutes before the distress call."),
     "manifest_weight": ("0", "The unlisted crate", "An unlisted four-ton crate boarded MV Valiant at Bergen."),
     "french_cable": ("1", "The French cable", "A French coastguard cable mentioned code 74 and a diversion to Beacon Sector."),
-    "tape4_erasure": ("1", "The Tape 4 erasure", "Tape 4 was wiped from the Harbor Engineering terminal at 21:22."),
+    "tape4_erasure": ("1", "The Tape 4 erasure",
+                      "Tape 4 was wiped at 21:22 from the Harbor Engineering terminal, under Lind's own key."),
     "viktor_alibi": ("2", "Viktor's alibi", "Viktor claims he was at Pier 2 until 21:30."),
-    "vault_suffix": ("2", "The backup reel digits", "Viktor let slip that the backup reel digits are 19."),
+    "vault_suffix": ("2", "The backup reel digits", "Broken on the line, Viktor gave up the backup reel digits: 19."),
     "blackbox_tape4": ("3", "The Tape 4 backup",
                        "Case Solved! Harbor Chief Viktor Lind deliberately diverted MV Valiant to smuggling coordinates while wiping Tape 4 at 21:22."),
 }
+# What the caller must actually hear for each clue: every pattern, in the words delivered so far.
+HEARD_FACTS = {clue: tuple(re.compile(pattern, re.IGNORECASE) for pattern in patterns) for clue, patterns in {
+    "logbook_gap": (r"twenty[- ]one fourteen|\b21\s?[:h.]?\s?14\b|nine fourteen",),
+    "manifest_weight": (r"\b(?:four|4)[- ]?ton|quatre tonnes",),
+    "french_cable": (r"seventy[- ]four|soixante[- ]quatorze|\bseven[-, ]+four\b|\b7[- ]?4\b",),
+    "tape4_erasure": (r"twenty[- ]one twenty[- ]two|vingt et une heures vingt[- ]deux|\b21\s?[:h.]?\s?22\b"
+                      r"|nine twenty[- ]two", r"harbou?r engineering|terminal|service technique"),
+    "viktor_alibi": (r"\bpier (?:two|2)\b|\bquai (?:deux|2)\b",
+                     r"twenty[- ]one thirty|\b21\s?[:h.]?\s?30\b|nine[- ]thirty|half past nine"),
+    "vault_suffix": (r"\b(?:one[-, ]+nine|nineteen|1[- ]?9)\b|\bun[-, ]+neuf\b|dix[- ]neuf",),
+    "blackbox_tape4": (r"diverted (?:the )?(?:mv )?valiant",),
+}.items()}
+# Said by the vault to anyone who keys a code before the investigation has earned it.
+LOCKOUT = "Insufficient clearance — obtain the operator log and cross-examine the discrepancy first."
 # The two accounts behind VICTOR_CONTRADICTION: witness, the clue that puts it on file, its time and what it says.
 TESTIMONY = (
     ("Moreau", "tape4_erasure", "21:22", "21:22 terminal wipe"),
@@ -42,8 +58,6 @@ GREETINGS = {
 FRENCH = re.compile(r"\b(bonjour|français|francais|câble|french|merci|salut|pouvez|parlez|je voudrais|s'il vous plaît)\b")
 ENGLISH = re.compile(r"\b(english|anglais|back to english)\b")
 TAPE = re.compile(r"\b(tape|bande|bobine|erasure|wiped|erase|deleted)\b|21[:h ]22|twenty.one twenty.two")
-ALIBI = re.compile(r"\b(pier (?:2|two)|alibi|where were you)\b")
-CONFRONTATION = re.compile(r"\b(tape (?:4|four)|lying|liar|lied|contradiction)\b|21[:h ]22|twenty.one twenty.two")
 TRANSFER = re.compile(r"\b(?:transfer(?: me)? to|patch(?: me)? (?:through )?to|switch to|dial|extension)\s+(?:extension\s+)?(zero|one|two|three|[0-3]|maren|henri|moreau|viktor|lind|(?:the )?(?:tape )?vault)\b")
 DESTINATIONS = {
     "zero": "0", "maren": "0", "one": "1", "henri": "1", "moreau": "1",
@@ -52,31 +66,32 @@ DESTINATIONS = {
 }
 
 
-@dataclass(frozen=True)
-class Action:
-    kind: Literal["unlock_clue", "adjust_trust", "adjust_suspicion", "record_contradiction", "switch_language", "play_audio", "solve_case"]
-    value: str | int = ""
-
-
-@dataclass(frozen=True)
-class Reply:
-    text: str
-    actions: tuple[Action, ...] = ()
-
-    @property
-    def tokens(self) -> list[str]:
-        return tokens(self.text)
-
-
-def tokens(text: str) -> list[str]:
-    """Preserve whitespace so joining chunks reproduces the exact reply."""
-    return re.findall(r"\S+\s*|\s+", text)
-
-
 def new_state() -> dict:
     return dict(trust=50, suspicion=0, activeExtension="0", currentLanguage="en-US",
                 vaultBuffer="", unlockedClues=[], contradictions=[], caseSolved=False,
-                callCount=0, previousCallSummary="", interruptionCount=0)
+                callCount=0, previousCallSummary="", interruptionCount=0, crossExam=new_exam())
+
+
+def new_exam() -> dict:
+    """Viktor's cross-examination. `sealed` until accused, then `rebuttal`, `pending` or `broken`."""
+    return dict(status="sealed", attempts=0, cited=[], bargeIn=False, accusationTurn=None, admissionTurn=None)
+
+
+def heard(clue: str, text: str) -> bool:
+    """True when `text`, the words delivered to the caller, states the clue."""
+    return all(pattern.search(text) for pattern in HEARD_FACTS.get(clue, ()))
+
+
+def heard_from(clue: str, text: str) -> int:
+    """How far into `text` a listener must get, in whole words, before it states `clue`."""
+    return next((word.end() for word in re.finditer(r"\S+", text) if heard(clue, text[:word.end()])), len(text))
+
+
+def clearance(state: dict) -> dict:
+    """What the vault demands before it opens: each piece heard, and Viktor broken."""
+    unlocked = state["unlockedClues"]
+    return dict(operatorLog="logbook_gap" in unlocked, cableCode="french_cable" in unlocked,
+                reelNumber="vault_suffix" in unlocked, crossExam=state["crossExam"]["status"] == "broken")
 
 
 def transfer_target(prompt: str) -> str | None:
@@ -97,12 +112,6 @@ def welcome(state: dict) -> Reply:
     if state["callCount"] > 1:
         intro = f"Welcome back to Station Nine. {state['previousCallSummary'] or 'Your investigation is still open.'}"
     return Reply(f"{intro} MV Valiant is missing. Press zero for the switchboard, one for the archive, two for engineering, or three for the tape vault.")
-
-
-def viktor_contradiction(*, interrupted: bool = False) -> tuple[Action, ...]:
-    """The alibi breaks. The reel digits are not filed here: only the line that says them files them."""
-    return (Action("adjust_suspicion", 20 if interrupted else 30),
-            Action("record_contradiction", VICTOR_CONTRADICTION))
 
 
 def mock_respond(prompt: str, state: dict, *, language: str = "", interrupted: bool = False) -> Reply:
@@ -136,8 +145,8 @@ def mock_respond(prompt: str, state: dict, *, language: str = "", interrupted: b
         target = "fr-FR" if french else "en-US"
         actions = (Action("switch_language", target),)
         if TAPE.search(query):
-            line = ("La bande quatre a été effacée à vingt et une heures vingt-deux, depuis le terminal du service technique du port."
-                    if french else "Tape Four was wiped at twenty-one twenty-two from the Harbor Engineering terminal. That timestamp is in the archive register.")
+            line = ("La bande quatre a été effacée à vingt et une heures vingt-deux, depuis le terminal du service technique du port, avec la clé de Lind."
+                    if french else "Tape Four was wiped at twenty-one twenty-two from the Harbor Engineering terminal, under Lind's own key. That timestamp is in the archive register.")
             return Reply(line, actions + (Action("unlock_clue", "tape4_erasure"),))
         if re.search(r"cable|câble|coastguard|intercept|beacon|code|74|quote|message", query):
             if not ENGLISH.search(query):
@@ -149,14 +158,7 @@ def mock_respond(prompt: str, state: dict, *, language: str = "", interrupted: b
         return Reply("Bonjour. Ici le docteur Moreau. Voulez-vous entendre le câble des garde-côtes ou consulter la bande quatre ?"
                      if french else "Moreau here. I can read the intercepted cable or check who accessed Tape Four.", actions)
     if extension == "2":
-        if interrupted or CONFRONTATION.search(query) or (ALIBI.search(query) and "tape4_erasure" in state["unlockedClues"]):
-            opening = "You cut me off. Let me finish." if interrupted else "Who gave you that timestamp?"
-            actions = () if VICTOR_CONTRADICTION in state["contradictions"] else viktor_contradiction()
-            return Reply(f"{opening} I said I was at the pier. That doesn't mean I touched the terminal. The backup reel ends in one nine. That's all I know.",
-                         actions + (Action("unlock_clue", "vault_suffix"),))
-        if ALIBI.search(query):
-            return greeting("2")
-        return Reply("Lind here. I have pumps to check. If this is about my shift, ask me where I was.")
+        return crossexam.respond(prompt, state, barged=interrupted)
     if state["caseSolved"]:
         return Reply("Tape Four is open. The recording is logged in your case file.")
     return Reply("Voice input is disabled for the lock. Enter the four digit code on your keypad.")
@@ -176,9 +178,18 @@ def apply_actions(state: dict, actions: tuple[Action, ...]) -> None:
             state["currentLanguage"] = value
         elif action.kind == "solve_case":
             state["caseSolved"] = True
+        elif action.kind == "accuse":
+            status, exhibits, barged = value
+            exam = state["crossExam"]
+            exam.update(status=status, attempts=exam["attempts"] + 1, cited=list(exhibits), bargeIn=barged)
+        elif action.kind == "admit":
+            state["crossExam"]["status"] = "broken"
 
 
-def vault_reply(code: str) -> Reply:
+def vault_reply(code: str, state: dict) -> Reply:
+    # Without clearance every code gets the same answer, so the lock never confirms a guess.
+    if not (state["caseSolved"] or all(clearance(state).values())):
+        return Reply(LOCKOUT, (Action("play_audio", "/audio/vault_denied.wav"),))
     if code == PIN:
         return Reply(CLUES["blackbox_tape4"][2], (
             Action("play_audio", "/audio/vault_unlock.wav"),

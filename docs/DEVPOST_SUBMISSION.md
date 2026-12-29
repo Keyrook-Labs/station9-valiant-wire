@@ -22,7 +22,7 @@ A 1987 North Sea Maritime Mystery over Twilio ConversationRelay
 
 ## Elevator pitch
 
-A 1987 maritime mystery you solve on a real phone call: patch between witnesses with your keypad, switch one into French, cut off the suspect mid-sentence, and crack the tape vault.
+A 1987 maritime mystery you solve on a real phone call: patch between witnesses with your keypad, switch one into French, then barge in on the suspect and break his alibi with evidence you actually heard.
 
 ## About the project (paste into the description)
 
@@ -36,10 +36,10 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 - **Press 0** for Maren Solberg, the night operator, who has the radar log and the Bergen manifest.
 - **Press 1** for Dr. Henri Moreau, a radio archivist who switches between English and French during the call.
-- **Press 2** for Viktor Lind, the harbor chief engineer, whose alibi breaks if you cut him off or confront him with the right timestamp.
-- **Press 3** for the tape vault. Combine two clues into a four-digit code and enter it on your keypad.
+- **Press 2** for Viktor Lind, the harbor chief engineer. Barge in and accuse him in your own words. A weak or unheard claim gets a rebuttal that names the missing link. Two heard exhibits that contradict him break him: he confesses, gives up the reel digits and releases the tape.
+- **Press 3** for the tape vault. It opens only once you have earned clearance: the radar log, the cable code, the reel digits and the cross-examination.
 
-Call back and the station remembers your clues and picks up where you left off. A companion web console shows the patch bay, a reel-to-reel tape deck that follows the live call, the intercept log, sea chart, evidence ledger and raw protocol frames. Four hardware cells prove the safe code digit by digit, and the Case Dossier files the whole inquiry as a typed 1987 incident report you can print or export as a Markdown brief. The Protocol Inspector exports the call as a redacted JSON wire log. At a keyboard, `0` to `3` patch the cord, `I` cuts in, `M` mutes and `?` shows the operator keycard.
+Every clue is only yours if you heard it. Cut a line off before its fact and the clue, its digits and its proof are withheld. Call back and the station remembers your case. A companion web console shows the patch bay, a reel-to-reel tape deck that follows the live call, the cross-examination strip, the intercept log, sea chart, evidence ledger and raw protocol frames. Four hardware cells prove the safe code digit by digit, and the Case Dossier files the whole inquiry as a typed 1987 incident report you can print or export as a Markdown brief. **Watch call** follows your own phone call on screen, masked and pinned so nobody else's call can take it over.
 
 It is for people who like detective games and audio drama, and needs nothing but a phone.
 
@@ -47,42 +47,41 @@ It is for people who like detective games and audio drama, and needs nothing but
 
 - **Programmable Voice + ConversationRelay:** `/twiml/voice` returns `<Connect><ConversationRelay>` with `en-US` and `fr-FR` language profiles. The server speaks the relay protocol on `/ws/relay`.
 - **Inbound frames:** `setup`, `prompt`, `dtmf`, `interrupt`, `error`, `info`.
+- **Barge-in as game logic:** `utteranceUntilInterrupt` decides which clues were heard, and the caller's barge-in carries the accusation.
 - **Outbound frames:** streamed `text`, `play` for ring, patch, static and vault cues, and `language` to change voice and transcription mid-call.
-- **DTMF:** extension routing and the vault PIN.
+- **DTMF:** extension routing and the vault code.
 - **Voice JavaScript SDK:** optional browser calling through a TwiML App.
 - **REST API:** optional outbound callback, disabled by default.
-- **Isolation:** the browser simulator speaks the same protocol on a separate socket, `/ws/sim`, and may only use `SIM-` ids.
+- **Isolation:** the browser simulator speaks the same protocol on a separate socket, `/ws/sim`, and may only use `SIM-` ids. The live console feed carries PSTN calls only.
 
 ## How we built it
 
-Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for case state, React and TypeScript for the console. The server owns the story: which clue unlocks, when a contradiction is recorded, and whether the PIN is right. An LLM (OpenAI, Anthropic or Gemini) is asked to voice an authorized line without adding facts, and a scripted provider takes over if the model fails before its first token or if no key is set.
+Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for case state, React and TypeScript for the console. The server owns the story: which clue unlocks, what an accusation is worth, and whether the vault opens. An LLM (OpenAI, Anthropic or Gemini) is asked to voice an authorized line without adding facts; the cross-examination verdicts are always scripted, and a scripted provider takes over if the model fails before its first token or if no key is set.
 
 ## Challenges we ran into
 
-**Interruptions.** When a caller cuts a character off, the model's history must not contain words the caller never heard. On Twilio's `interrupt` frame the server cancels generation, truncates that turn in memory and in SQLite to `utteranceUntilInterrupt`, stores the unheard tail separately, and strikes it through on the console. Cutting off Viktor also counts as evidence. The reel digits he lets slip are filed only by the line that says them, so the cut-in alone cannot light them.
+**Interruptions that must not leak evidence.** Twilio receives a whole line before it has spoken it, so the server cannot count a fact as known when it sends it. On `interrupt` it matches `utteranceUntilInterrupt` against the line, takes back every clue whose fact is not in the heard part, treats queued lines as never played, and rewrites the wire log. Twilio sends no `interrupt` for a key press or a hang-up, so the server times those against the voice and errs toward unheard.
 
-**Keeping the model out of the plot.** Clues come from server-side story actions, never from parsing model output.
+**Letting callers accuse in their own words.** The server reads which exhibits a sentence cites, in the ways speech-to-text writes them, and checks each against what that caller heard. Only the wipe from Lind's terminal together with his Pier 2 alibi breaks him.
+
+**Keeping the model out of the plot.** Clues and verdicts come from server-side story actions, never from parsing model output.
 
 ## Accomplishments we're proud of
 
-- Interrupting is a game mechanic with visible consequences.
+- Barge-in is the climax of the game: cut the suspect off and put two exhibits to him.
+- A clue you did not hear does not exist, on screen, in the case API, in exports or at the vault.
 - The full case can be played with no LLM key, including in a browser simulator that speaks the same relay frame protocol.
-- The console's tape deck follows a real phone call from the relay frames: reels run while Twilio speaks, and a barge-in jolts them backwards and pegs the VU meter.
+- The console's tape deck follows a real phone call from the relay frames: reels run while Twilio speaks, and a barge-in jolts them backwards, pegs the VU meter and blacks out the unheard words on the wire paper.
+- **Live-call isolation (v1.8).** Watch your own call with no key. The feed is phone calls only, masked and read-only, and pins to yours.
+- **Redaction before storage (v1.8).** U.S. domestic and international numbers, spoken or spelled, Twilio SIDs and LLM keys are masked before SQLite, the case API or a live feed sees them, including ones split by zero-width characters.
 - The sea chart plots the case as you solve it: MV Valiant's dead-reckoning track, the 21:14 radar gap in vermilion, and a numbered pin for each of the seven clues.
 - The switchboard has mechanical sound: jack clicks, teleprinter ticks and a solenoid on CUT IN, all synthesized in Web Audio and silent until the first click.
-- Evidence is cross-linked: click a clue and its chart pin pulses while the intercept scrolls to the line that revealed it. The contradiction stamp lays Viktor's 21:30 alibi beside the 21:22 wipe.
-- The Protocol Inspector reads out time to first token, barge-in rollbacks, language switches, DTMF keys and whether the call's Twilio signature was verified.
-- `?demo=1` plays the whole case in under 30 seconds on a throwaway session, for judges without a phone.
-- **Lock proofs (v1.4, tightened in v1.5).** Each digit of the vault code lights only once a line on the wire intercept says it, and shows its exhibit number and source channel. Clicking a digit lights the matching clue card, chart pin and transcript line.
-- **Declassified case dossier (v1.4).** A typed Royal Navy / HM Coastguard report with the 8-minute timeline contradiction, all four digit proofs with their quotes, and ConversationRelay figures (channels patched, barge-ins, DTMF digits, wire time, signature status). It prints on one A4 page or copies as text, and shows nothing the player has not unlocked.
-- **Case beat rail (v1.4).** Judges can jump to any of five milestones. Each jump replays real relay frames on a throwaway case and leaves the call open to take over.
-- **Wire log export (v1.5).** One button saves the call's ConversationRelay control frames, the order clues were unlocked, the contradiction proof and every channel patch as `station9.audit/v1` JSON, with phone numbers and Twilio and LLM credentials masked.
-- **Fits a phone (v1.5).** The console has no sideways scroll at 390px.
-- **Tactile keyboard deck (v1.6).** `0` to `3` patch the cord with the same keypad sequence as a jack click, `I` cuts in, `M` mutes and `?` opens a brass-and-card operator keycard. Keys are ignored in text fields, on focused buttons and with Ctrl, ⌘ or Alt.
-- **Admiralty case brief (v1.6).** One click saves the dossier as Markdown: exhibits, D1 to D4, the French cable with its English, the 21:22 contradiction and the wire figures. Exported mid-case it shows `SEALED` digits and no spoilers, with phone numbers and token shapes masked.
-- **Simulator isolation (v1.6).** A browser can never present a real CallSid: unsigned connections are limited to `SIM-` ids and closed with `1008` otherwise.
-- **Redaction that sees through invisible characters (v1.7).** A zero-width space or soft hyphen inside a phone number or API key no longer gets it past the server's masking, and ordinary English and French lines are left exactly as sent.
-- 240 automated tests (111 backend, 129 frontend) cover keyboard routing, the case brief's spoiler, redaction and Markdown rules, simulator isolation, signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions, the guided replay script, evidence cross-links, inspector telemetry, digit provenance, the dossier, the beat jumps and the audit export's schema and redaction, including numbers and tokens split by invisible characters.
+- Evidence is cross-linked: click a clue, chart pin or lock proof digit and the intercept scrolls to the line that revealed it.
+- **Declassified case dossier.** A typed Royal Navy / HM Coastguard report with the 8-minute timeline contradiction, all four digit proofs, the two exhibits that broke Lind with his admission, and ConversationRelay figures. It prints on A4 or copies as text, and shows nothing the player has not earned.
+- **Case beat rail.** Judges can jump to any milestone, including Viktor's rebuttal with the line still open. Each jump replays real relay frames on a throwaway case.
+- **Wire log export.** The call's ConversationRelay control frames, clue order, contradiction, cross-examination and channel patches as `station9.audit/v1` JSON, redacted.
+- `?demo=1` plays the whole case on a throwaway session, for judges without a phone.
+- 306 automated tests (155 backend, 151 frontend) cover heard-only provenance, the cross-examination, vault clearance, redaction at storage and broadcast, live-feed isolation, signatures, rollback, language frames, DTMF, persistence, outbound limits and the console.
 
 ## What we learned
 
@@ -106,7 +105,7 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 
 **Demo video:** `<YouTube URL>`
 
-**Screenshots:** upload `docs/screenshot-solved.png` first (the solved case), `docs/screenshot-dossier.png` second (the declassified report) and `docs/screenshot-standby.png` third. All are 1280×800.
+**Screenshots:** upload `docs/screenshot-crossexam.png` first (Viktor broken), `docs/screenshot-solved.png` second, `docs/screenshot-dossier.png` third, then `docs/screenshot-rebuttal.png` and `docs/screenshot-standby.png`. All are 1280×800.
 
 **Architecture (optional):** upload `docs/architecture.svg` (export to PNG if the form rejects SVG) and link `docs/ARCHITECTURE.md`.
 
@@ -120,30 +119,32 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 
 **Testing instructions** (paste):
 
-> **1. Phone (recommended).** Call `<+1XXXXXXXXXX>`. US number; international rates may apply. About 3 minutes.
-> Let each character finish before pressing a key.
-> 1. Ask: "What happened during the radar blackout?"
-> 2. Press 1. Say: "Bonjour, read me the coastguard cable." (answer in French, note the code, 74)
-> 3. Say: "En anglais. Qui a effacé la bande quatre ?" (answer in English, 21:22)
-> 4. Press 2. While Viktor is talking, say "You're lying." If he stays quiet, ask "What was that?" (backup reel digits, 19)
-> 5. Press 3, wait for the prompt, dial 7419. Case solved. Star clears the code.
-> 6. Hang up and call again: the station remembers you.
+> **1. Phone (recommended).** Call `<+1XXXXXXXXXX>`. US number; international rates may apply. About 4 minutes. To see the case on screen, open `https://<host>/` first and press **Watch call**.
+> Let each character finish before pressing a key: whatever you cut off before hearing is not yours.
+> 1. **The operator log.** Ask: "What happened during the radar blackout?"
+> 2. **The archive.** Press 1. Say: "Bonjour, read me the coastguard cable." Moreau reads it in French. Note the two-digit code.
+> 3. Still on Moreau: "En anglais. Qui a effacé la bande quatre ?" Note when the tape was wiped, and whose key did it.
+> 4. **The suspect.** Press 2. Let Viktor say where he was and until when.
+> 5. **Barge in and accuse him.** Try one fact first and hear his rebuttal. Then talk over him with both: where he says he was, and when the tape was wiped from his terminal. Stay quiet until he finishes: he gives you the other two digits.
+> 6. **The vault.** Press 3 and key the four digits you collected, the cable's first. Star clears. If it says "Insufficient clearance", one of the steps above was not heard.
+> 7. Hang up and call again: the station remembers you.
 >
 > To leave the vault: press star, then pound, then the extension.
 >
-> **2. Browser, through Twilio (Voice JS SDK).** `<Delete this block if not configured.>` Open `https://<host>/`, press **Via Twilio**, allow the microphone, and use the on-screen keypad. The console does not follow this call without an operator key, and each browser call starts a new case.
+> **2. Browser, through Twilio (Voice JS SDK).** `<Delete this block if not configured.>` Open `https://<host>/`, press **Via Twilio**, allow the microphone, and use the on-screen keypad. **Watch call** does not show browser calls (phone calls only), and each browser call starts a new case.
 >
-> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session in under 30 seconds: French switch, a CUT IN rollback on Viktor, and the vault code. Click anywhere to hear the switchboard sounds. Press `?` for the keyboard shortcuts. Then click any clue, chart pin or lock proof digit to jump to the line that revealed it, the CONTRADICTION stamp to compare the two timestamps, **Case Dossier** for the printable report and its **Export Case Brief (.md)**, and **Protocol Inspector → Export Wire Log (.json)** for the redacted evidence file.
-> To see one moment only, press a key on the case beat rail under the intercept head (Standby, Harbour Check, Lighthouse Signal, Contradiction Caught, Vault Opened).
+> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session: French switch, a cut-in on Viktor, a weak accusation he rebuts, the two-exhibit cross-examination that breaks him, and the vault. Click anywhere to hear the switchboard sounds. Press `?` for the keyboard shortcuts. Then click any clue, chart pin or lock proof digit to jump to the line that revealed it, **Case Dossier** for the printable report, and **Protocol Inspector → Export Wire Log (.json)** for the redacted evidence file.
 >
-> **4. Browser simulator (no phone).** Open `https://<host>/`, press **Pick Up**, then type, use **Hold to Talk** (where the browser supports speech recognition), or click the **Field notes** lines. **CUT IN** interrupts a character. **Protocol Inspector** shows every frame. This path does not use Twilio.
+> **4. Try your own cross-examination (no phone).** On the case beat rail, press **Rebuttal**. A throwaway case stops at Viktor's rebuttal with the line open. Pick exhibit chips in the **Cross-Exam** strip and press **Cut In & Accuse**, or type your own accusation.
+>
+> **5. Browser simulator (no phone).** Open `https://<host>/`, press **Pick Up**, then type, use **Hold to Talk** (where the browser supports speech recognition), or click the **Field notes** lines. **CUT IN** interrupts a character. **Protocol Inspector** shows every frame. This path does not use Twilio.
 
 **Security and anti-fraud notes** (paste):
 
 > - `X-Twilio-Signature` (HMAC-SHA1) is verified on the voice webhook and on Twilio's WebSocket handshake, with enforcement on in the deployment. The browser simulator has its own socket (`/ws/sim`), admitted by origin check. A connection without a verified signature may only send `SIM-` ids, so it cannot present a real CallSid or attach to a phone caller's case.
-> - Phone numbers are stored only as salted SHA-256 hashes and redacted from stored transcripts and protocol logs. Speech is processed by Twilio and, if a model is configured, the LLM provider.
+> - Phone numbers are stored only as salted SHA-256 hashes. Spoken numbers (U.S. and international), Twilio SIDs and keys are redacted before anything is written to SQLite, returned by the case API or broadcast to a console. Speech is processed by Twilio and, if a model is configured, the LLM provider.
 > - Outbound calling is disabled by default. When enabled it requires a secret key, strict E.164 input, and SQLite-backed per-IP, per-destination and global hourly limits.
-> - The operator view of live calls requires a separate console key.
+> - Live phone calls can be watched read-only without a key, with numbers, CallSids and caller ids masked; names a caller says are not detected. `PUBLIC_LIVE_VIEW=false` turns this off. The unmasked operator view requires a separate console key.
 > - The wire log export masks phone numbers and Twilio and LLM credentials, including ones split by zero-width or other invisible characters, carries only known fields of control frames, and replaces the session id with a case reference. It is readable by whoever holds the case's session id, like the console itself.
 > - Twilio and LLM keys are host secrets, not in the repository or image.
 > - Known limits: origin headers can be forged outside a browser, so the simulator socket and the unauthenticated Voice SDK token endpoint can be used to consume credit. We bound this with `<LLM spending limit>` and a Twilio usage alert.

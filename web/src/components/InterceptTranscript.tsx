@@ -22,7 +22,8 @@ export function utcStamp(seconds: number): string {
 /** True while the streamed reply has not yet been persisted as a transcript row. */
 export function isUnsaved(live: LiveTurn, turns: TranscriptTurn[]): boolean {
   const last = turns[turns.length - 1];
-  return !last || last.role !== 'assistant' || last.text + (last.interrupted_tail ?? '') !== live.text;
+  if (!last || last.role !== 'assistant') return true;
+  return last.cut ? !live.text.startsWith(last.text) : last.text !== live.text;
 }
 
 /** Scroll position that centers `entry` in `box`, or tops it when it is taller than the box. */
@@ -37,9 +38,19 @@ function LanguageTag({ language }: { language: Language }) {
     : <span className="lang-plain">EN-US</span>;
 }
 
+/** A censor's black bar over the words the caller never heard. The words are not on this page. */
+function Censored({ chars }: { chars: number }) {
+  return (
+    <span className="censored" role="img" aria-label="Unheard words withheld"
+      style={{ width: `${Math.min(34, Math.max(4, chars / 2))}ch` }} />
+  );
+}
+
 function Turn({ turn, index, recall }: { turn: TranscriptTurn; index: number; recall: Recall | null }) {
   const speaker = turn.role === 'user' ? 'STATION 9 CALLER' : EXTENSIONS[Number(turn.extension)].name.toUpperCase();
-  const marks = `${turn.interrupted_tail ? ' cut' : ''}${recall ? ' recalled' : ''}`;
+  // A barge-in that landed after the last word cut nothing worth marking.
+  const rolled = turn.cut && turn.unheard_chars > 0;
+  const marks = `${rolled ? ' cut' : ''}${turn.printing ? ' streaming' : ''}${recall ? ' recalled' : ''}`;
   return (
     <li className={`turn ${turn.role}${marks}`} data-turn={turn.id}>
       {recall && <i key={recall.take} className="brass-ink" aria-hidden="true" />}
@@ -54,9 +65,9 @@ function Turn({ turn, index, recall }: { turn: TranscriptTurn; index: number; re
       </header>
       <p lang={turn.language}>
         {turn.text}
-        {turn.interrupted_tail ? (
+        {rolled ? (
           <>
-            <del>{turn.interrupted_tail}</del>{' '}
+            <Censored chars={turn.unheard_chars} />{' '}
             <span className="rolled-back" aria-label="Interrupted, tail rolled back">ROLLED BACK</span>
           </>
         ) : null}

@@ -60,8 +60,8 @@ describe('incident dossier, case solved', () => {
     expect(solved().proofs.map(({ slot, digit, source, quote }) => [slot, digit, source, quote])).toEqual([
       ['D1', '7', 'EX-03 · EXT 1 Dr. Henri Moreau · 21:14:02Z', 'Code soixante-quatorze.'],
       ['D2', '4', 'EX-03 · EXT 1 Dr. Henri Moreau · 21:14:02Z', 'Code soixante-quatorze.'],
-      ['D3', '1', 'EX-06 · EXT 2 Viktor Lind · 21:14:05Z', 'The backup reel ends in one nine.'],
-      ['D4', '9', 'EX-06 · EXT 2 Viktor Lind · 21:14:05Z', 'The backup reel ends in one nine.'],
+      ['D3', '1', 'EX-06 · EXT 2 Viktor Lind · 21:14:05Z', 'It ends in one nine.'],
+      ['D4', '9', 'EX-06 · EXT 2 Viktor Lind · 21:14:05Z', 'It ends in one nine.'],
     ]);
   });
 
@@ -105,10 +105,27 @@ describe('incident dossier, case solved', () => {
     ]);
     expect(lines).toContain('1. VERIFIED 8-MINUTE TIMELINE CONTRADICTION (21:22 UTC vs 21:30 UTC)');
     expect(lines).toContain('   D1 = 7  EX-03 · EXT 1 Dr. Henri Moreau · 21:14:02Z');
-    expect(lines).toContain('        "The backup reel ends in one nine."');
+    expect(lines).toContain('        "It ends in one nine."');
+    expect(lines).toContain('4. CONVERSATIONRELAY TELEMETRY');
     expect(lines).toContain('   Total wire time: 01:15 over 1 call');
     expect(lines.at(-1)).toBe('Compiled 21:15:00Z from the Station 9 wire log.');
     expect(dossierText(buildDossier(caseSnapshot([]), NOW))).toContain('   D1 = ?\n        SEALED. No intercept on file.');
+  });
+
+  it('records the two exhibits that broke Lind, and only once he is broken', () => {
+    const broken = buildDossier(caseSnapshot(ALL_CLUES, {
+      crossExam: { status: 'broken', attempts: 2, cited: ['tape4_erasure', 'viktor_alibi'], bargeIn: true,
+        accusationTurn: 9, admissionTurn: 5 },
+    }), NOW);
+    expect(broken.crossExam).toMatchObject({
+      broken: true, exhibits: ['EX-04 · tape4_erasure', 'EX-05 · viktor_alibi'],
+      summary: 'Broken on two exhibits the caller had heard, put to him as a barge-in.',
+    });
+    expect(dossierText(broken)).toContain('3. CROSS-EXAMINATION BROKEN · LIND ADMITTED');
+    const rebutted = buildDossier(caseSnapshot(['viktor_alibi'], {
+      crossExam: { status: 'rebuttal', attempts: 1 },
+    }), NOW).crossExam;
+    expect(rebutted).toMatchObject({ broken: false, exhibits: [], summary: '1 accusation rebutted. The tape stays sealed.' });
   });
 
   it('types the matching stamp on the paper', () => {

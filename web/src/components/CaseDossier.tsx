@@ -22,7 +22,7 @@ async function copyText(text: string): Promise<boolean> {
 
 /** The typed report itself: what is read on screen and what goes to the printer. */
 export function DossierPaper({ dossier }: { dossier: Dossier }) {
-  const { timeline } = dossier;
+  const { timeline, crossExam } = dossier;
   return (
     <article className="dossier-paper">
       <header className="dossier-head">
@@ -69,8 +69,17 @@ export function DossierPaper({ dossier }: { dossier: Dossier }) {
             ))}
           </ol>
         </section>
+        <section className={`dossier-exam${crossExam.broken ? ' broken' : ''}`}>
+          <h3>3. {crossExam.heading}</h3>
+          {crossExam.exhibits.length > 0 && (
+            <ul>{crossExam.exhibits.map((exhibit) => <li key={exhibit}>{exhibit}</li>)}</ul>
+          )}
+          <p>{crossExam.summary}</p>
+          {crossExam.accusation && <blockquote>“{crossExam.accusation}”</blockquote>}
+          {crossExam.admission && <p className="dossier-admission">Lind: “{crossExam.admission}”</p>}
+        </section>
         <section className="dossier-telemetry">
-          <h3>3. CONVERSATIONRELAY TELEMETRY</h3>
+          <h3>4. CONVERSATIONRELAY TELEMETRY</h3>
           <dl>
             {dossier.telemetry.map(([label, value]) => (
               <div key={label}><dt>{label}</dt><dd>{value}</dd></div>

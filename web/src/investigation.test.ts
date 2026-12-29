@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ADMISSION } from './caseFixture';
 import { CHART_PLOTS } from './components/NauticalChart';
 import { DEMO_LINES } from './demo';
 import {
@@ -12,8 +13,8 @@ function turn(role: TranscriptTurn['role'], extension: Extension, text: string,
   extra: Partial<TranscriptTurn> = {}): TranscriptTurn {
   serial += 1;
   return {
-    id: serial, caller_hash: 'h', call_sid: 'SIM-1', turn_index: serial, role, extension, text,
-    interrupted_tail: null, language: 'en-US', latency_ms: null, created_at: 0, ...extra,
+    id: serial, call_sid: 'SIM-1', turn_index: serial, role, extension, text,
+    cut: false, unheard_chars: 0, language: 'en-US', latency_ms: null, created_at: 0, ...extra,
   };
 }
 
@@ -23,10 +24,10 @@ const LINES = {
   maren: 'I was on watch. The radar went dark at twenty-one fourteen, six minutes before the distress call. That gap was left blank in the log. The weigh sheet shows an unlisted four-ton crate went aboard at Bergen. Whoever signed the manifest left it off. Moreau might still have the radio traffic.',
   moreau: 'Radio archive, Moreau speaking. I have the French coastguard cable and the Tape Four register. Which would you like?',
   cable: "Voici le câble des garde-côtes. Code soixante-quatorze. Déroutez le Valiant vers le secteur de la balise. C'est la dernière transmission que j'ai.",
-  tape: 'La bande quatre a été effacée à vingt et une heures vingt-deux, depuis le terminal du service technique du port.',
-  alibiHeard: 'Harbor Engineering, Lind speaking. Make it quick. I was at Pier Two',
-  alibiTail: ' until twenty-one thirty, checking the winch relays, and anybody on the night shift can tell you that.',
-  confronted: "You cut me off. Let me finish. I said I was at the pier. That doesn't mean I touched the terminal. The backup reel ends in one nine. That's all I know.",
+  tape: 'La bande quatre a été effacée à vingt et une heures vingt-deux, depuis le terminal du service technique du port, avec la clé de Lind.',
+  alibiHeard: 'Harbor Engineering, Lind speaking. Make it quick. I was at Pier Two until twenty-one thirty, checking',
+  rebuttal: "Don't talk over me. So a machine was used at twenty-one twenty-two. You haven't said where I was when it was. Put my own account against your clock, or don't waste my time.",
+  admission: ADMISSION,
   vault: 'Station Nine tape vault. Enter the four digit code. Star clears. To leave the vault, press pound on an empty buffer, then the extension.',
   solved: 'Case Solved! Harbor Chief Viktor Lind deliberately diverted MV Valiant to smuggling coordinates while wiping Tape 4 at 21:22.',
 };
@@ -40,9 +41,11 @@ const WIRE = [
   turn('assistant', '1', LINES.cable, { language: 'fr-FR' }),
   turn('user', '1', DEMO_LINES.tape),
   turn('assistant', '1', LINES.tape, { language: 'fr-FR' }),
-  turn('assistant', '2', LINES.alibiHeard, { interrupted_tail: LINES.alibiTail }),
-  turn('user', '2', DEMO_LINES.confront),
-  turn('assistant', '2', LINES.confronted),
+  turn('assistant', '2', LINES.alibiHeard, { cut: true, unheard_chars: 71 }),
+  turn('user', '2', DEMO_LINES.bluff),
+  turn('assistant', '2', LINES.rebuttal),
+  turn('user', '2', DEMO_LINES.crossExam),
+  turn('assistant', '2', LINES.admission),
   turn('assistant', '3', LINES.vault),
   turn('assistant', '3', LINES.solved),
 ];
@@ -59,25 +62,23 @@ describe('clue to wire intercept lookup', () => {
     expect(Object.keys(CLUE_FACTS)).toEqual(Object.keys(CHART_PLOTS));
     expect(Object.fromEntries(Object.keys(CLUE_FACTS).map((id) => [id, find(id)]))).toEqual({
       logbook_gap: 2, manifest_weight: 2, french_cable: 5, tape4_erasure: 7,
-      viktor_alibi: 8, vault_suffix: 10, blackbox_tape4: 12,
+      viktor_alibi: 8, vault_suffix: 12, blackbox_tape4: 14,
     });
   });
 
   it('ignores the caller, other extensions and lines that only name a topic', () => {
-    const openings = [WIRE[0], WIRE[1], WIRE[3], WIRE[9], WIRE[11]];
+    const openings = [WIRE[0], WIRE[1], WIRE[3], WIRE[9], WIRE[13]];
     for (const id of Object.keys(CLUE_FACTS)) expect(find(id, openings), id).toBe(-1);
     expect(find('tape4_erasure', [turn('assistant', '2', LINES.tape)])).toBe(-1);
     expect(clueTurnIndex({ id: 'unknown', extension: '0' }, WIRE)).toBe(-1);
     expect(find('logbook_gap', [])).toBe(-1);
   });
 
-  it('prefers the line the caller heard over one cut off before the fact', () => {
-    const cut = turn('assistant', '2', 'Harbor Engineering, Lind speaking.', {
-      interrupted_tail: ` I was at Pier Two${LINES.alibiTail}`,
-    });
-    const repeated = turn('assistant', '2', LINES.alibiHeard + LINES.alibiTail);
+  it('never credits a fact to a line cut off before it was said', () => {
+    const cut = turn('assistant', '2', 'Harbor Engineering, Lind speaking.', { cut: true, unheard_chars: 80 });
+    const repeated = turn('assistant', '2', LINES.alibiHeard);
     expect(find('viktor_alibi', [cut, repeated])).toBe(1);
-    expect(find('viktor_alibi', [cut])).toBe(0);
+    expect(find('viktor_alibi', [cut])).toBe(-1);
   });
 
   it('still matches when a live model writes the facts as figures', () => {
@@ -174,8 +175,8 @@ describe('relay telemetry', () => {
     const turns = [
       turn('assistant', '0', 'a', { latency_ms: 5 }),
       turn('user', '0', 'b'),
-      turn('assistant', '2', 'c', { interrupted_tail: ' until 21:30.' }),
-      turn('assistant', '2', 'd', { interrupted_tail: '', latency_ms: 8 }),
+      turn('assistant', '2', 'c', { cut: true, unheard_chars: 13 }),
+      turn('assistant', '2', 'd', { cut: true, unheard_chars: 0, latency_ms: 8 }),
     ];
     expect(relayTelemetry([], turns)).toMatchObject({
       lastTtftMs: 8, averageTtftMs: 6.5, ttftSamples: 2, rollbacks: 1, rolledBackChars: 13,

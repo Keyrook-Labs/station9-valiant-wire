@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
-  ALIBI, ALL_CLUES, CABLE_FR, CONFRONTED, REPLAY_WIRE, caseSnapshot, wireTurn,
+  ADMISSION, ALIBI, ALL_CLUES, CABLE_FR, CONFRONTED, REPLAY_WIRE, UNFINISHED, caseSnapshot, wireTurn,
 } from './caseFixture';
 import { LockProofs } from './components/LockProofs';
 import { CALLOUTS, plotted } from './components/NauticalChart';
@@ -42,11 +42,11 @@ describe('safe digit provenance', () => {
     expect(summary(proofs)).toEqual([
       'D1 proven 7 EX-03', 'D2 proven 4 EX-03', 'D3 sealed ? EX-06', 'D4 sealed ? EX-06',
     ]);
-    expect(proofs[0]).toMatchObject({ quote: 'Code soixante-quatorze.', heard: true, extension: '1' });
+    expect(proofs[0]).toMatchObject({ quote: 'Code soixante-quatorze.', extension: '1' });
     expect(proofs[0].turn?.text).toBe(CABLE_FR);
   });
 
-  it('keeps D3 and D4 sealed after the cut-in until the backup-reel intercept is on the wire', () => {
+  it('keeps D3 and D4 sealed after the cut-in until the backup-reel admission is on the wire', () => {
     const cut = safeProofs(caseSnapshot(['viktor_alibi'], { turns: [ALIBI], contradictions: ['viktor_timeline'] }));
     // A case saved by v1.4 filed the digits on the cut itself. It stays sealed too.
     const filedEarly = safeProofs(caseSnapshot(['viktor_alibi', 'vault_suffix'], { turns: [ALIBI] }));
@@ -60,8 +60,8 @@ describe('safe digit provenance', () => {
     const answered = caseSnapshot(['viktor_alibi', 'vault_suffix'], { turns: [ALIBI, CONFRONTED] });
     const later = safeProofs(answered).slice(2);
     expect(later.map(({ status, digit, quote, turn }) => [status, digit, quote, turn?.id])).toEqual([
-      ['proven', '1', 'The backup reel ends in one nine.', CONFRONTED.id],
-      ['proven', '9', 'The backup reel ends in one nine.', CONFRONTED.id],
+      ['proven', '1', 'It ends in one nine.', CONFRONTED.id],
+      ['proven', '9', 'It ends in one nine.', CONFRONTED.id],
     ]);
     expect(recallTurn({ id: 'vault_suffix', extension: '2' }, answered)).toBe(answered.transcripts[1]);
   });
@@ -80,7 +80,7 @@ describe('safe digit provenance', () => {
           const line = recallTurn(card, snapshot)!;
           expect(snapshot.transcripts).toContain(line);
           expect(line).toBe(proof.turn);
-          expect(DIGIT_STATEMENTS[proof.clue].test(line.text + (line.interrupted_tail ?? ''))).toBe(true);
+          expect(DIGIT_STATEMENTS[proof.clue].test(line.text)).toBe(true);
         }
       }
     }
@@ -122,10 +122,10 @@ describe('safe digit provenance', () => {
     expect([proofs[0].quote, proofs[2].quote]).toEqual(['The cable read code 74.', 'The reel number ends in 19.']);
   });
 
-  it('flags a statement the caller cut off before hearing', () => {
-    const cut = wireTurn(1, '1', 'Voici le câble', { interrupted_tail: ' des garde-côtes. Code soixante-quatorze.' });
+  it('never proves a digit from a line cut off before it was said', () => {
+    const cut = wireTurn(1, '1', 'Voici le câble', { cut: true, unheard_chars: 41 });
     expect(safeProofs(caseSnapshot(['french_cable'], { turns: [cut] }))[0])
-      .toMatchObject({ heard: false, quote: 'Code soixante-quatorze.' });
+      .toMatchObject({ status: 'sealed', digit: null, turn: null, quote: null });
   });
 
   it('marks a safe opened without the intercepts as unproven', () => {

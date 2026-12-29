@@ -72,6 +72,11 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(400p
 @keyframes blink { to { visibility: hidden; } }
 .badge { font: 11.5px var(--mono); padding: 1px 7px; color: var(--engrave); background: var(--recess); border-radius: 2px; }
 .line-id { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.watch-call {
+  margin-left: 8px; padding: 1px 8px; font: 600 10.5px var(--mono); color: #2a1a06; border-radius: 3px;
+  border: 1px solid #4a3616; background: linear-gradient(#e6cb86, var(--brass));
+}
+.watch-call:hover { background: linear-gradient(#efdfb2, #d4b877); }
 
 .notice {
   display: flex; justify-content: space-between; gap: 16px; padding: 7px 16px; font-size: 13px;
@@ -367,8 +372,8 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
   background: var(--brushed), #15130f; border-bottom: 1px solid var(--rule);
 }
 .panel-head h2 { white-space: nowrap; }
-.beat-rail .engraved { min-width: 98px; text-align: center; }
-.beat-rail ol { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.beat-rail .engraved { min-width: 86px; text-align: center; }
+.beat-rail ol { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .beat-rail button {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; white-space: nowrap;
   font: 10px/1.6 var(--mono); letter-spacing: 0.03em; color: #c8beaa; border-radius: 3px;
@@ -385,6 +390,48 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 .beat-rail li.done i { background: radial-gradient(circle at 35% 30%, #d8ffe6, #4ea876 50%, #1f4d33); }
 .beat-rail.solved .engraved { color: var(--archival); }
 .beat-rail.stalled .engraved { color: var(--crimson); }
+
+/* Cross-examination: a brass-framed bakelite strip with a lamp that follows Viktor. */
+.crossexam {
+  flex: none; margin: 6px 16px 0; padding: 4px 8px 5px; border-radius: 4px; border: 1px solid var(--brass-deep);
+  background: var(--brushed), linear-gradient(#2a2420, #1c1814);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 0 #080706;
+}
+.crossexam-head { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.crossexam-head strong { font: 600 11.5px var(--mono); letter-spacing: 0.03em; color: var(--engrave); overflow: hidden;
+  text-overflow: ellipsis; }
+.crossexam-head .mono { margin-left: auto; font-size: 10px; color: var(--muted); }
+.crossexam-head .mono + .accuse { margin-left: 0; }
+.crossexam-lamp {
+  flex: none; width: 9px; height: 9px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #c7564c, #4a120d);
+}
+.crossexam.rebuttal .crossexam-lamp, .crossexam.pending .crossexam-lamp {
+  background: radial-gradient(circle at 35% 30%, #fff1c9, #f4a63a 50%, #7a4510);
+}
+.crossexam.pending .crossexam-lamp { animation: blink 0.7s steps(2, start) infinite; }
+.crossexam.broken .crossexam-lamp { background: radial-gradient(circle at 35% 30%, #d8ffe6, #4ea876 50%, #1f4d33); }
+.crossexam.rebuttal .crossexam-head strong, .crossexam.pending .crossexam-head strong { color: var(--amber); }
+.crossexam.broken { border-color: #3d7a58; }
+.crossexam.broken .crossexam-head strong { color: var(--archival); letter-spacing: 0.05em; }
+.crossexam-board { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
+.crossexam-none, .crossexam-record { font: italic 12px var(--archive); color: var(--muted); }
+.crossexam-record { font: 11px var(--mono); color: #a7d9b9; }
+.exhibit-chip {
+  padding: 1px 8px; white-space: nowrap; font: 10.5px/1.6 var(--mono); color: #d8cfbd; border-radius: 3px;
+  border: 1px solid #070605; background: linear-gradient(#2e2a25, #201d19);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 0 #050403;
+}
+.exhibit-chip b { color: var(--brass); }
+.exhibit-chip[aria-pressed='true'] { color: #2a1a06; background: linear-gradient(#e6cb86, var(--brass)); }
+.exhibit-chip[aria-pressed='true'] b { color: #2a1a06; }
+.exhibit-chip:disabled { opacity: 0.85; cursor: default; }
+.accuse {
+  margin-left: auto; padding: 1px 12px; font: 700 11px/1.7 var(--mono); letter-spacing: 0.12em; color: #f6d9cf;
+  border-radius: 3px; border: 1px solid #2a0b08; background: linear-gradient(#97302a, #631c16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 0 #1d0705;
+}
+.accuse:active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 #1d0705; }
 
 /* Teleprinter paper */
 .telex { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 16px 0; }
@@ -428,9 +475,10 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
   content: ''; display: inline-block; width: 8px; height: 2px; margin-left: 3px; background: #b36a12;
   animation: blink 0.8s steps(2, start) infinite;
 }
-.turn del {
-  color: rgba(38, 31, 22, 0.5); text-decoration-line: line-through; text-decoration-color: rgba(190, 30, 22, 0.9);
-  text-decoration-thickness: 3px;
+/* A censor's bar where the caller cut in: the words behind it were never heard. */
+.censored {
+  display: inline-block; height: 0.8em; max-width: 100%; margin-left: 4px; vertical-align: -1px; border-radius: 1px;
+  background: repeating-linear-gradient(90deg, #1d170f 0 3.1ch, transparent 3.1ch 3.5ch);
 }
 .rolled-back {
   display: inline-block; margin-left: 4px; padding: 0 6px; transform: rotate(-4deg); vertical-align: 2px;
@@ -539,6 +587,10 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 .ledger { container-type: inline-size; }
 @container (max-width: 490px) { .ledger-vessel { display: none; } }
 @container (max-width: 400px) { .dossier-word { display: none; } }
+@container (max-width: 360px) {
+  .ledger .panel-head { gap: 6px; padding-inline: 10px; }
+  .ledger .tally i { width: 5px; }
+}
 .ledger-body { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 16px 10px; }
 .ledger-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 4px; }
 .seal {
@@ -595,6 +647,23 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 .redacted { padding-top: 2px; }
 .redacted i { display: block; height: 8px; margin-top: 4px; background: #050403; border-radius: 1px; }
 .redacted i:last-child { width: 58%; }
+
+/* Pinned or watched call: a small brass plate on the header. */
+.pin-badge {
+  display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 2px 4px 2px 9px; font-size: 11.5px;
+  border-radius: 3px; border: 1px solid #4a3616; color: #2a1a06;
+  background: var(--brushed), linear-gradient(#e6cb86, var(--brass) 60%, #ab8842);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.pin-badge strong { font: 700 11.5px var(--mono); letter-spacing: 0.05em; overflow: hidden; text-overflow: ellipsis; }
+.pin-badge em { font: italic 12px var(--archive); color: #6f1a13; }
+.pin-badge button {
+  padding: 1px 8px; font: 600 10.5px var(--mono); color: #efe7d6; border-radius: 2px; border: 1px solid #0a0908;
+  background: linear-gradient(#3b3732, #221f1b);
+}
+.pin-badge button:hover { background: linear-gradient(#48433d, #2a2622); }
+.pin-badge.waiting { color: #1b1611; }
+.station-header.pinned h1 span { display: none; }
 
 /* Operator keycard: a brass nameplate screwed to a card of typed key duties */
 .station-header .keycap {
@@ -671,6 +740,8 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 .telemetry p { margin-top: 5px; font-size: 10.5px; color: var(--muted); }
 .operator { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 18px 10px; font-size: 12px; }
 .operator label { width: 100%; color: var(--muted); }
+.operator label strong { color: var(--ink); }
+.operator .key-button { height: 30px; }
 .operator input { flex: 1; }
 .operator span { color: var(--engrave); font-family: var(--mono); }
 .frame-tools {
@@ -731,7 +802,7 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 .dossier-finding { margin: 9px 0 10px; font-size: 13.5px; font-weight: 700; }
 .dossier-body {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); column-gap: 28px; row-gap: 12px;
-  grid-template-areas: 'timeline proofs' 'telemetry proofs'; align-content: start;
+  grid-template-areas: 'timeline proofs' 'exam telemetry'; align-content: start;
 }
 .dossier-body h3 {
   margin-bottom: 5px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em;
@@ -746,6 +817,11 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 .dossier-timeline .dossier-times { margin: -2px 0 4px; font-weight: 700; color: var(--stamp-red); }
 .dossier-verdict { padding: 3px 8px; font-weight: 700; border: 2px solid var(--stamp-red); color: #6f1a13; }
 .dossier-proofs { grid-area: proofs; }
+.dossier-exam { grid-area: exam; }
+.dossier-exam ul { font-weight: 700; }
+.dossier-exam blockquote { margin: 3px 0; font-style: italic; }
+.dossier-exam.broken h3 { color: var(--stamp-red); }
+.dossier-admission { font-weight: 700; }
 .dossier-proofs li {
   display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; padding: 5px 0;
   border-bottom: 1px dashed rgba(43, 33, 20, 0.35);
@@ -821,6 +897,9 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
   .telemetry .keys, .telemetry dl > div:last-child { grid-column: span 2; }
   /* The keycap rides the title row; the nav keys wrap below it. */
   .station-header nav { order: 1; }
+  .pin-badge { order: 2; flex-basis: 100%; }
+  .crossexam { margin-inline: 10px; }
+  .crossexam-head { white-space: normal; flex-wrap: wrap; }
   .station-header .keycap { margin-left: auto; height: 22px; }
   .keycard { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: calc(100dvh - 16px); }
   .dossier-status:not(:empty) { order: 1; flex-basis: 100%; }
@@ -836,7 +915,7 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 
 /* Screen only: an A4 sheet is narrower than this, and must not take the phone layout. */
 @media screen and (max-width: 860px) {
-  .dossier-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'timeline' 'proofs' 'telemetry'; }
+  .dossier-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'timeline' 'proofs' 'exam' 'telemetry'; }
   .dossier-head, .dossier-toolbar { flex-wrap: wrap; }
   .dossier-telemetry dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .dossier-telemetry dt::after { content: none; }
@@ -857,14 +936,15 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
   .printing-dossier .dossier-toolbar { display: none; }
   .printing-dossier .dossier-scroll { overflow: visible; padding: 0; }
   .printing-dossier .dossier-paper {
-    min-height: 265mm; padding: 22px 24px 16px 44px; font-size: 13px; line-height: 1.6;
+    min-height: 265mm; padding: 20px 24px 14px 44px; font-size: 12.5px; line-height: 1.5;
     print-color-adjust: exact; -webkit-print-color-adjust: exact;
   }
   .printing-dossier .dossier-stamp { margin-right: 0; padding: 5px 10px; font-size: 13px; letter-spacing: 0.12em; }
   .printing-dossier .dossier-head h2 { letter-spacing: 0.22em; }
-  .printing-dossier .dossier-body { row-gap: 18px; }
+  .printing-dossier .dossier-body { row-gap: 12px; }
+  .printing-dossier .dossier-proofs ol { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
   .printing-dossier .dossier-body {
-    grid-template-columns: minmax(0, 1fr); grid-template-areas: 'timeline' 'proofs' 'telemetry';
+    grid-template-columns: minmax(0, 1fr); grid-template-areas: 'timeline' 'proofs' 'exam' 'telemetry';
   }
   .printing-dossier .dossier-proofs li, .printing-dossier .dossier-timeline li { break-inside: avoid; }
 }

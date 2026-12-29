@@ -12,6 +12,8 @@ export interface Health {
   llmProvider: string;
   activeCalls: number;
   version: string;
+  /** Keyless, masked viewing of live phone calls is allowed. */
+  liveView: boolean;
 }
 
 export interface CaseState {
@@ -26,6 +28,27 @@ export interface CaseState {
   callCount: number;
   previousCallSummary: string;
   interruptionCount: number;
+  crossExam: CrossExam;
+}
+
+/** Viktor's cross-examination, as the server has judged it. */
+export interface CrossExam {
+  /** `rebuttal` after a weak accusation, `pending` while his admission is unheard, then `broken`. */
+  status: 'sealed' | 'rebuttal' | 'pending' | 'broken';
+  attempts: number;
+  /** The heard exhibits the latest accusation cited. */
+  cited: string[];
+  bargeIn: boolean;
+  accusationTurn: number | null;
+  admissionTurn: number | null;
+}
+
+/** What the tape vault demands before any code opens it. */
+export interface Clearance {
+  operatorLog: boolean;
+  cableCode: boolean;
+  reelNumber: boolean;
+  crossExam: boolean;
 }
 
 export interface Character {
@@ -47,18 +70,24 @@ export interface Clue {
   description: string | null;
 }
 
+/** A transcript line as the server shows it: only what the caller heard. */
 export interface TranscriptTurn {
   id: number;
-  caller_hash: string;
   call_sid: string;
   turn_index: number;
   role: 'user' | 'assistant';
   extension: Extension;
   text: string;
-  interrupted_tail: string | null;
+  /** The caller barged in. The rest of the line was never heard and is never sent. */
+  cut: boolean;
+  unheard_chars: number;
   language: Language;
   latency_ms: number | null;
   created_at: number;
+  /** For each clue this line put on file, how many characters in it is stated. */
+  establishes?: Record<string, number>;
+  /** Set by the console on a line still being voiced, which shows only the words heard so far. */
+  printing?: boolean;
 }
 
 export interface ProtocolEvent {
@@ -91,8 +120,13 @@ export interface WireStats {
 /** GET /api/state/{sessionId} and POST /api/session/{sessionId}/reset */
 export interface Snapshot {
   sessionId: string;
+  /** The reference the wire log and case brief carry. It cannot open the case. */
+  caseRef?: string;
   title: string;
   active: boolean;
+  /** A real phone call is on the line. */
+  pstn?: boolean;
+  clearance?: Clearance;
   wire: WireStats;
   state: CaseState;
   characters: Record<Extension, Character>;
@@ -120,7 +154,8 @@ export interface AuditLine {
   extension: Extension;
   language: Language;
   text: string;
-  rolledBack: string | null;
+  /** The caller cut in here. */
+  cut: boolean;
 }
 
 /** When something was filed, and on which call. */
@@ -181,6 +216,14 @@ export interface AuditLog {
     verified: boolean;
     overlapMinutes: number | null;
   }) | null;
+  crossExamination: {
+    status: CrossExam['status'];
+    attempts: number;
+    bargeIn: boolean;
+    exhibits: string[];
+    accusation: AuditLine | null;
+    admission: AuditLine | null;
+  } | null;
   channelPatches: (AuditWhen & {
     from: Extension | null;
     to: Extension;
@@ -212,7 +255,9 @@ export type RelayClientFrame =
 export interface Rollback {
   turnId: number;
   spokenPrefix: string;
-  interruptedTail: string;
+  unheardChars: number;
+  /** Logged text frames rewritten to hold only what was heard. */
+  frames: ProtocolEvent[];
 }
 
 /** Messages on /ws/console/{sessionId} */

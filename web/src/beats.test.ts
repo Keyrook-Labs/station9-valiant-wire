@@ -9,9 +9,9 @@ import { CLUE_FACTS, NO_INVESTIGATION, clueTurnIndex, investigate, timelineConfl
 const passed = (ids: BeatId[]) => BEATS.filter((beat) => ids.includes(beat.id)).flatMap((beat) => [...beat.unlocks]);
 
 describe('investigation beats', () => {
-  it('names the five milestones and gives every clue to exactly one of them', () => {
+  it('names the six milestones and gives every clue to exactly one of them', () => {
     expect(BEATS.map((beat) => beat.label)).toEqual([
-      'Standby', 'Harbour Check', 'Lighthouse Signal', 'Contradiction Caught', 'Safe 7-4-1-9 Open',
+      'Standby', 'Harbour Check', 'Lighthouse Signal', 'Rebuttal', 'Cross-Exam', 'Safe 7-4-1-9 Open',
     ]);
     expect(BEATS.flatMap((beat) => [...beat.unlocks])).toEqual(ALL_CLUES);
     expect(Object.keys(CLUE_FACTS)).toEqual(ALL_CLUES);
@@ -38,9 +38,9 @@ describe('investigation beats', () => {
     }
   });
 
-  it('opens the timeline strip only on Contradiction Caught, where both accounts are on file', () => {
-    expect(BEATS.filter((beat) => beat.compare).map((beat) => beat.id)).toEqual(['contradiction']);
-    const state = caseSnapshot(passed(['harbour', 'lighthouse', 'contradiction']),
+  it('opens the timeline strip only on Cross-Exam, where both accounts are on file', () => {
+    expect(BEATS.filter((beat) => beat.compare).map((beat) => beat.id)).toEqual(['confession']);
+    const state = caseSnapshot(passed(['harbour', 'lighthouse', 'rebuttal', 'confession']),
       { contradictions: ['viktor_timeline'] }).state;
     expect(timelineConflict(state)?.overlapMinutes).toBe(8);
     const view = investigate(NO_INVESTIGATION, { type: 'focus', clue: 'viktor_alibi', compare: true });
@@ -60,20 +60,20 @@ describe('beat stepper', () => {
   };
 
   it('marks Standby on a fresh case and nothing on a call with no clues yet', () => {
-    expect(lamps({})).toEqual({ caption: 'CASE BEATS', rail: 'current,-,-,-,-' });
-    expect(lamps({ fresh: false }).rail).toBe('-,-,-,-,-');
+    expect(lamps({})).toEqual({ caption: 'CASE BEATS', rail: 'current,-,-,-,-,-' });
+    expect(lamps({ fresh: false }).rail).toBe('-,-,-,-,-,-');
   });
 
   it('follows the script while it runs and the case once it has landed', () => {
     const reached: BeatId[] = ['standby', 'harbour', 'lighthouse'];
     expect(lamps({ status: 'seeking', beat: 'lighthouse', reached: ['standby', 'harbour'], fresh: false }))
-      .toEqual({ caption: 'WINDING ON', rail: 'done,done,current,-,-' });
+      .toEqual({ caption: 'WINDING ON', rail: 'done,done,current,-,-,-' });
     expect(lamps({ status: 'arrived', beat: 'lighthouse', reached, fresh: false }))
-      .toEqual({ caption: 'BEAT SET', rail: 'done,done,current,-,-' });
+      .toEqual({ caption: 'BEAT SET', rail: 'done,done,current,-,-,-' });
     // Playing on by hand after a jump moves the mark with the case.
-    expect(lamps({ status: 'arrived', beat: 'harbour', reached, fresh: false }).rail).toBe('done,done,current,-,-');
+    expect(lamps({ status: 'arrived', beat: 'harbour', reached, fresh: false }).rail).toBe('done,done,current,-,-,-');
     expect(lamps({ status: 'solved', beat: 'safe', reached: BEATS.map((beat) => beat.id), fresh: false }))
-      .toEqual({ caption: 'CASE SOLVED', rail: 'done,done,done,done,current' });
+      .toEqual({ caption: 'CASE SOLVED', rail: 'done,done,done,done,done,current' });
   });
 
   it('masks the 4-digit vault code until the safe beat is reached', () => {

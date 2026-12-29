@@ -59,7 +59,7 @@ SWITCHBOARD_CALLER_SALT=
 OPENAI_API_KEY=
 ```
 
-Generate `CONSOLE_API_KEY` and `SWITCHBOARD_CALLER_SALT` with `openssl rand -hex 32`, one each. The console key is sent as a WebSocket subprotocol, so use hex characters only. Then:
+Generate `CONSOLE_API_KEY` and `SWITCHBOARD_CALLER_SALT` with `openssl rand -hex 32`, one each. The console key is sent as a WebSocket subprotocol, so use hex characters only. Watching live calls does not need it (section 7). The key adds the unmasked operator view, which you need to reset a caller's case between takes. Then:
 
 ```bash
 fly secrets import --app switchboard9 < .cache/env.fly
@@ -158,6 +158,7 @@ In Twilio:
 
 In the app:
 
+- **Live call viewing is public by default.** Anyone who opens your site can watch phone calls in progress, read-only. Phone numbers, CallSids and keys are masked and callers get random ids, but names and anything else a caller says are shown. Set `PUBLIC_LIVE_VIEW=false` (`fly secrets set`, or Render **Environment**) to require the console key instead.
 - Keep `OUTBOUND_CALL_ENABLED=false`. If you enable it, also set a long `OUTBOUND_API_KEY`. Behind Fly or Render the per-IP limit sees the proxy address, so treat the per-destination and global limits as the real protection.
 
 Known exposure on a public host:
@@ -167,28 +168,31 @@ Known exposure on a public host:
 
 ## 8. Run a live PSTN test
 
-1. Open `https://<host>/`, then **Protocol Inspector**. Enter `CONSOLE_API_KEY` under **Watch Twilio calls** and press **Follow**. Close the drawer. The console follows any live call, so do this before publishing the number.
-2. Call your number. Expect a ring cue, then Maren's introduction, with the header showing **On call** and the tape reels turning while she speaks. **Protocol Inspector** should read **HMAC verified**.
-3. Work through the case. **Wait for each line to finish before pressing a key**, except in step 6.
+1. Open `https://<host>/` and press **Watch call** beside the number (or **Protocol Inspector → Watch Twilio calls → Watch**, then close the drawer). No key is needed. The header reads **Watching phone calls**. Do this before publishing the number.
+2. Call your number. Expect a ring cue, then Maren's introduction. The header shows **Pinned to Call …** and **On call**, and the tape reels turn while she speaks. **Protocol Inspector** should read **HMAC verified**. Guided Replay in another tab, or another visitor's, must not move your screen.
+3. Work through the case. **Wait for each line to finish before pressing a key.** A key press stops the voice, and the server delivers only what had been spoken.
 4. Ask "What happened during the radar blackout?" You should hear twenty-one fourteen.
 5. Press `1`. Say "Bonjour, read me the coastguard cable." The reply should be in French with code 74. Then say "En anglais. Qui a effacé la bande quatre ?" for the English answer with 21:22.
-6. Press `2`. While Viktor talks, say "You're lying." The audio should stop, the reels should jolt backwards with the VU needle pegged red, and the intercept log should show **ROLLED BACK**. If he stays silent, ask "What was that?" He should give the digits one nine.
-7. Press `3`, wait, then dial `7419`. Expect the unlock sound and **CASE CLOSED**.
-8. Hang up and call again. Expect "Welcome back to Station Nine."
+6. Press `2`. Let Viktor reach "until twenty-one thirty", then talk over him: "You're lying! Tape Four was wiped at twenty-one twenty-two." The audio should stop, the reels jolt backwards, a black bar cover the rest of his line, and he should rebut you: the strip reads **Rebuttal · Cite 2 heard exhibits**.
+7. Talk over him again: "You said you were on Pier Two until twenty-one thirty, but the tape was wiped from your terminal at twenty-one twenty-two." Stay quiet until he finishes, past "one nine": on a phone call the console prints ahead of the voice. The strip reads **CROSS-EXAMINATION BROKEN · Viktor Admitted — Tape Released**.
+8. Press `3`, wait, then key the four digits the lock proofs show. Expect the unlock sound and **CASE CLOSED**. Without the earlier steps the vault answers "Insufficient clearance".
+9. Hang up and call again. Expect "Welcome back to Station Nine."
 
 Also try pressing a key while a character is still talking. The TwiML sets `reportInputDuringAgentSpeech="any"` (`twiml_response` in `server/app.py`) because Twilio's [default has been `none`](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay) since May 2025. The key should stop the audio and act at once. If the audio stops and nothing else happens, look for its `dtmf` frame in Protocol Inspector and check that the deployed build is current.
 
-What the console shows for a followed phone call: patch cord, transcript, clues, chart, vault digits, protocol frames and the tape deck. The deck is driven by the relay frames (`play`, `text`, `rollback`), not by the call audio, and times each reply from its length, so the reels can stop a moment before or after Twilio's voice.
+Barge-in check: cut Moreau off before "seventy-four" (talk, or press a key). `D1` and `D2` must stay sealed until you hear the code.
+
+What the console shows for a followed phone call: patch cord, transcript, cross-exam strip, clues, chart, vault digits, protocol frames and the tape deck. The deck is driven by the relay frames (`play`, `text`, `rollback`), not by the call audio, and times each reply from its length, so the reels can stop a moment before or after Twilio's voice.
 
 ### Reset between takes
 
-Follow the call, open the Inspector, and copy the 64-character `sessionId` from the `setup` frame. After hanging up:
+Enter `CONSOLE_API_KEY` under **Watch Twilio calls** and press **Watch**, place a call, open the Inspector, and copy the 64-character `sessionId` from the `setup` frame. After hanging up:
 
 ```bash
 curl -X POST https://$HOST/api/session/<sessionId>/reset
 ```
 
-**Reset Case** in the header resets only the browser's own session.
+The keyless view's `live-…` ids are read-only and cannot reset anything. **Reset Case** in the header resets only the browser's own session.
 
 ## Troubleshooting
 
@@ -201,4 +205,4 @@ Check **Monitor → Logs → Errors** in Twilio and `fly logs` (or Render **Logs
 | "ConversationRelay verb is not available" | Account is still on trial (step 1) |
 | Call drops right after connecting | AI/ML addendum accepted; `TWILIO_AUTH_TOKEN` set (an unsigned call is taken for the simulator and refused with `1008`); WebSocket signature; app logs |
 | Voice or language error | Open the error in Twilio and compare the voice names in `server/story.py` with Twilio's [voice list](https://www.twilio.com/docs/voice/conversationrelay/voice-configuration) |
-| Console never follows the call | Console key; exactly one instance running |
+| Console never follows the call | **Watch** pressed before the call; `PUBLIC_LIVE_VIEW` not `false` (else enter the key); exactly one instance running. Voice SDK (**Via Twilio**) calls are not on the live feed by design |

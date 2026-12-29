@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CONTRADICTION } from './investigation';
 import type { CaseState, DtmfKey, Snapshot } from './types';
 import { demoSessionId, type Station } from './useStation';
 
@@ -8,7 +7,7 @@ export function isDemo(search: string): boolean {
   return new URLSearchParams(search).get('demo') === '1';
 }
 
-export type BeatId = 'standby' | 'harbour' | 'lighthouse' | 'contradiction' | 'safe';
+export type BeatId = 'standby' | 'harbour' | 'lighthouse' | 'rebuttal' | 'confession' | 'safe';
 
 export interface Beat {
   id: BeatId;
@@ -30,8 +29,10 @@ export const BEATS: readonly Beat[] = [
     unlocks: ['logbook_gap', 'manifest_weight'], focus: 'manifest_weight', compare: false },
   { id: 'lighthouse', label: 'Lighthouse Signal', detail: 'Ext 1: the French cable, then the Tape 4 wipe',
     unlocks: ['french_cable', 'tape4_erasure'], focus: 'french_cable', compare: false },
-  { id: 'contradiction', label: 'Contradiction Caught', detail: 'Ext 2: cut Viktor off mid-alibi, then confront him',
-    unlocks: ['viktor_alibi', 'vault_suffix'], focus: 'viktor_alibi', compare: true },
+  { id: 'rebuttal', label: 'Rebuttal', detail: 'Ext 2: cut Viktor off and accuse him with one exhibit',
+    unlocks: ['viktor_alibi'], focus: 'viktor_alibi', compare: false },
+  { id: 'confession', label: 'Cross-Exam', detail: 'Ext 2: barge in and cross-examine him with two exhibits',
+    unlocks: ['vault_suffix'], focus: 'vault_suffix', compare: true },
   { id: 'safe', label: 'Safe 7-4-1-9 Open', detail: 'Ext 3: dial 7-4-1-9 on the keypad',
     unlocks: ['blackbox_tape4'], focus: 'blackbox_tape4', compare: false },
 ];
@@ -48,12 +49,16 @@ export const DEMO_LINES = {
   maren: 'What happened during the radar blackout, and what does the Bergen manifest say about the cargo?',
   cable: 'Bonjour, lisez le câble des garde-côtes, s\'il vous plaît.',
   tape: 'Et la bande quatre ? Qui l\'a effacée, et à quelle heure ?',
-  confront: 'You are lying. Tape 4 was wiped at 21:22 from your terminal.',
+  bluff: 'You are lying. Tape 4 was wiped at 21:22 from your terminal.',
+  crossExam: 'You said you were on Pier Two until twenty-one thirty, but Tape Four was wiped from your terminal '
+    + 'at twenty-one twenty-two, with your own key.',
   pin: ['7', '4', '1', '9'] as DtmfKey[],
 };
 
-/** How far into Viktor's alibi the replay cuts in: just after "I was at Pier Two". */
-export const VIKTOR_CUT_MS = 4400;
+/** How far into Viktor's alibi the replay cuts in: just after "until twenty-one thirty", so it is on record. */
+export const VIKTOR_CUT_MS = 6800;
+/** How far into his rebuttal a jump cuts in with the second exhibit. The full replay lets it run as long. */
+export const REBUTTAL_CUT_MS = 3400;
 /** Breathing room between actions while a jump winds on to its beat. */
 export const JUMP_GAP_MS = 120;
 
@@ -82,7 +87,11 @@ function unlocked(snapshot: Snapshot | null, ...ids: string[]): boolean {
  */
 export function useDemo(station: Station, autoplay: boolean, onArrive?: (beat: Beat) => void) {
   const ref = useRef(station);
-  ref.current = station;
+  // A script acts on the server's record of the case: `hush` skips whatever the voice has not reached.
+  ref.current = { ...station, snapshot: station.record };
+  /** What the page shows, which trails the record while a line is being voiced. */
+  const shown = useRef(station.snapshot);
+  shown.current = station.snapshot;
   const arrive = useRef(onArrive);
   arrive.current = onArrive;
   const [run, setRun] = useState<Run | null>(autoplay ? { target: 'safe', jump: false, take: 0 } : null);
@@ -136,26 +145,35 @@ export function useDemo(station: Station, autoplay: boolean, onArrive?: (beat: B
         now().say(DEMO_LINES.tape);
         await settle(since, 1, () => unlocked(now().snapshot, 'tape4_erasure'), 2800);
       },
-      contradiction: async () => {
+      rebuttal: async () => {
         let since = mark();
         now().dial('2');
-        if (run.jump) {
-          // The whole alibi has arrived, so cut at the same word without waiting for the voice.
-          await until(() => answered(since, 1));
-          now().cutAt(VIKTOR_CUT_MS);
-        } else {
-          await until(() => replies(now().snapshot) > since.filed && now().speaking);
-          await until(() => now().heardMs() >= VIKTOR_CUT_MS);
-          now().interrupt();
-        }
+        // A jump cuts as soon as the whole alibi has arrived. The full replay lets it be heard to that point.
+        await until(() => answered(since, 1));
+        if (!run.jump) await until(() => now().heardMs() >= VIKTOR_CUT_MS);
+        // The cut is placed by word count, not by the timer, so a throttled tab still hears the hour.
+        now().cutAt(VIKTOR_CUT_MS);
         await until(() => unlocked(now().snapshot, 'viktor_alibi')
-          && (now().snapshot?.state.contradictions.includes(CONTRADICTION) ?? false)
-          && (now().snapshot?.transcripts.some((turn) => turn.interrupted_tail) ?? false));
-        await pause(dwell(1600));
+          && (now().snapshot?.transcripts.some((turn) => turn.cut) ?? false));
+        await pause(dwell(1200));
         since = mark();
-        now().say(DEMO_LINES.confront);
-        // Viktor lets the reel digits slip in this answer, not on the cut.
-        await settle(since, 1, () => unlocked(now().snapshot, 'vault_suffix'), 2800);
+        now().say(DEMO_LINES.bluff);
+        // One exhibit is not enough. His rebuttal is left playing, to be talked over.
+        await until(() => answered(since, 1) && now().snapshot?.state.crossExam.status === 'rebuttal');
+      },
+      confession: async () => {
+        // Barge in over the rebuttal with both exhibits: the climax of the case.
+        if (run.jump) now().cutAt(REBUTTAL_CUT_MS);
+        // The next line interrupts whatever is still being voiced.
+        else await until(() => now().heardMs() >= REBUTTAL_CUT_MS);
+        const since = mark();
+        now().say(DEMO_LINES.crossExam);
+        await until(() => answered(since, 1) && now().snapshot?.state.crossExam.status === 'broken'
+          && unlocked(now().snapshot, 'vault_suffix'));
+        // The confession is the climax: the full replay lets it be heard to the reel digits.
+        if (!run.jump) await until(() => !now().speaking, 30_000);
+        await pause(dwell(1600));
+        now().hush();
       },
       safe: async () => {
         let since = mark();
@@ -167,8 +185,9 @@ export function useDemo(station: Station, autoplay: boolean, onArrive?: (beat: B
           await pause(dwell(320));
         }
         await until(() => now().snapshot?.state.caseSolved === true && unlocked(now().snapshot, 'blackbox_tape4'));
-        // The full replay leaves the verdict playing on the deck.
         if (run.jump) await settle(since, 1, () => true, 0);
+        // The full replay leaves the verdict playing, and calls the case solved once the page does.
+        else await until(() => shown.current?.state.caseSolved === true, 30_000);
       },
     };
 

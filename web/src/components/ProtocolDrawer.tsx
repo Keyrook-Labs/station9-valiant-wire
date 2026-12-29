@@ -103,25 +103,35 @@ function WireLogExport({ caseId }: { caseId: string | null }) {
 export function ProtocolDrawer({ station, onClose }: { station: Station; onClose: () => void }) {
   const [hideTokens, setHideTokens] = useState(false);
   const [key, setKey] = useState('');
-  const { snapshot, events, health, operator } = station;
+  const { snapshot, events, health, watch = 'off', liveCalls = [] } = station;
   const shown = events.filter((event) => !(hideTokens && event.frame_type === 'text')).reverse();
   const readings = relayTelemetry(events, snapshot?.transcripts ?? []);
 
   const follow = (event: FormEvent) => {
     event.preventDefault();
-    station.followLiveCalls(key);
+    if (watch !== 'off') return station.stopWatching();
+    station.watchCalls(key);
     setKey('');
   };
+  const watching = watch === 'off' ? 'Off' : watch === 'connecting' ? 'Connecting'
+    : liveCalls.length ? `${liveCalls.length} on the line` : 'Waiting for a call';
 
   return (
     <Sheet title="Protocol Inspector" className="drawer" onClose={onClose}
       badge={<HmacBadge signature={readings.signature} />}
       masthead={<Telemetry readings={readings} provider={health?.llmProvider ?? 'Unknown'} />}>
       <form className="operator" onSubmit={follow}>
-        <label htmlFor="console-key">Watch Twilio calls (operator console key)</label>
-        <input id="console-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
-        <button type="submit" className="button" disabled={!key}>Follow</button>
-        <span>{operator === 'on' ? 'Following live calls' : operator === 'connecting' ? 'Connecting' : 'Off'}</span>
+        <label htmlFor="console-key">
+          <strong>Watch Twilio calls</strong> · real phone calls only, never the browser simulator. Read-only, with
+          numbers and CallSids masked. The console pins the first call to attach.
+        </label>
+        <input id="console-key" type="password" autoComplete="off" value={key} placeholder="Operator key (optional)"
+          onChange={(e) => setKey(e.target.value)} />
+        <button type="submit" className="key-button"
+          disabled={watch === 'off' && health?.liveView === false && !key}>
+          {watch === 'off' ? 'Watch' : 'Stop'}
+        </button>
+        <span role="status">{watching}</span>
       </form>
       <div className="frame-tools">
         <label className="check">

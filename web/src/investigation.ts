@@ -18,17 +18,15 @@ export const CLUE_FACTS: Record<string, RegExp> = {
 };
 
 /**
- * Index of the wire intercept entry that revealed a clue: the first reply on the clue's extension that
- * states its fact. A line the caller heard wins over one cut off before the fact. -1 when none in view does.
+ * Index of the wire intercept entry that revealed a clue: the first reply on the clue's extension whose
+ * heard words state its fact. -1 when none in view does.
  */
 export function clueTurnIndex(clue: Pick<Clue, 'id' | 'extension'>, turns: readonly TranscriptTurn[]): number {
   const fact = CLUE_FACTS[clue.id];
   if (!fact) return -1;
-  const firstStating = (text: (turn: TranscriptTurn) => string) => turns.findIndex(
-    (turn) => turn.role === 'assistant' && turn.extension === clue.extension && fact.test(text(turn)),
+  return turns.findIndex(
+    (turn) => turn.role === 'assistant' && turn.extension === clue.extension && fact.test(turn.text),
   );
-  const heard = firstStating((turn) => turn.text);
-  return heard >= 0 ? heard : firstStating((turn) => turn.text + (turn.interrupted_tail ?? ''));
 }
 
 /** What the investigator is looking at, shared by the ledger, the chart and the wire. */

@@ -24,7 +24,10 @@ from requests import RequestException
 from .audit import build_audit
 from .db import Database
 from .llm import select_provider
-from .relay import ConsoleLiveHub, RelaySession, SESSION_ID, resolve_session, serve_console, snapshot
+from .relay import (
+    ALL_CHANNEL, ConsoleLiveHub, PSTN_CHANNEL, RelaySession, SESSION_ID, VIEW_PREFIX, public_snapshot,
+    resolve_session, serve_console, snapshot,
+)
 from .story import CHARACTERS
 from .twilio_security import (
     check_outbound_limits, env_flag, is_e164, mint_voice_token, outbound_authorized,
@@ -34,9 +37,12 @@ from .twilio_security import (
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 LOCAL_ORIGIN = r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?"
 MAX_FORM = 32_768
+# Names and facts a caller is likely to say back, so speech-to-text writes them as the story does.
+SPEECH_HINTS = ("Pier Two, Tape Four, Harbor Engineering, Viktor Lind, terminal, alibi, wiped, register, "
+                "twenty-one twenty-two, twenty-one thirty, Maren, Moreau, MV Valiant, Bergen, Beacon Sector, coastguard")
 
 
 class OutboundCall(BaseModel):
@@ -61,13 +67,21 @@ def origin_allowed(origin: str | None) -> bool:
     return bool(origin == configured_origin or re.fullmatch(LOCAL_ORIGIN, origin))
 
 
-def operator_authorized(socket: WebSocket) -> bool:
-    expected = os.getenv("CONSOLE_API_KEY", "")
+def operator_token(socket: WebSocket) -> str:
+    """The console key a socket offers, or empty. Offering none is allowed for the read-only live view."""
     supplied = socket.headers.get("authorization", "").removeprefix("Bearer ")
-    if not supplied:
-        supplied = next((protocol.removeprefix("auth.") for protocol in socket.scope["subprotocols"]
-                         if protocol.startswith("auth.")), "")
+    return supplied or next((protocol.removeprefix("auth.") for protocol in socket.scope["subprotocols"]
+                             if protocol.startswith("auth.")), "")
+
+
+def operator_authorized(supplied: str) -> bool:
+    expected = os.getenv("CONSOLE_API_KEY", "")
     return bool(expected and supplied and hmac.compare_digest(expected.encode(), supplied.encode()))
+
+
+def public_live_view() -> bool:
+    """Keyless, masked, read-only viewing of phone calls. On unless PUBLIC_LIVE_VIEW=false."""
+    return os.getenv("PUBLIC_LIVE_VIEW", "").strip().lower() != "false"
 
 
 def caller_from_form(db: Database, params: dict[str, list[str]]) -> str | None:
@@ -91,7 +105,7 @@ def twiml_response(relay_url: str, caller_hash: str | None) -> Response:
         "url": relay_url, "dtmfDetection": "true", "interruptible": "true",
         "reportInputDuringAgentSpeech": "any", "welcomeGreeting": "",
         "ttsProvider": "Google", "voice": CHARACTERS["0"]["voice"], "ttsLanguage": "en-US",
-        "transcriptionProvider": "Google", "transcriptionLanguage": "en-US",
+        "transcriptionProvider": "Google", "transcriptionLanguage": "en-US", "hints": SPEECH_HINTS,
     })
     ET.SubElement(relay, "Language", code="en-US", ttsProvider="Google",
                   voice=CHARACTERS["0"]["voice"], transcriptionProvider="Google", speechModel="telephony")
@@ -143,6 +157,7 @@ def create_app() -> FastAPI:
             "outboundEnabled": env_flag("OUTBOUND_CALL_ENABLED"),
             "phoneNumber": os.getenv("TWILIO_PHONE_NUMBER") or None,
             "llmProvider": select_provider(), "activeCalls": len(app.state.hub.active), "version": VERSION,
+            "liveView": public_live_view(),
         }
 
     @app.post("/twiml/voice")
@@ -195,35 +210,53 @@ def create_app() -> FastAPI:
         await session.run()
 
     def session_hash(session_id: str) -> str:
-        if not SESSION_ID.fullmatch(session_id) or session_id == "live":
+        if not SESSION_ID.fullmatch(session_id) or session_id == PSTN_CHANNEL:
             raise HTTPException(404, "Unknown session.")
+        if session_id.startswith(VIEW_PREFIX):
+            if session_id not in app.state.hub.views:
+                raise HTTPException(404, "Unknown session.")
+            return app.state.hub.views[session_id]
         if is_e164(session_id):
             return app.state.db.identity(session_id, "simulator-phone")
         return resolve_session(app.state.db, session_id)
 
     @app.websocket("/ws/console/{session_id}")
-    async def console(socket: WebSocket, session_id: str):
+    async def console(socket: WebSocket, session_id: str, live_only: bool = True):
         origin = socket.headers.get("origin")
         if origin and not origin_allowed(origin):
             await socket.close(code=1008)
             return
-        if session_id == "live":
-            if not operator_authorized(socket):
-                await socket.close(code=1008)
-                return
-            caller_hash = "live"
-        else:
-            try:
-                caller_hash = session_hash(session_id)
-            except HTTPException:
-                await socket.close(code=1008)
-                return
         protocol = "switchboard-console" if "switchboard-console" in socket.scope["subprotocols"] else None
-        await serve_console(socket, app.state.db, app.state.hub, caller_hash, subprotocol=protocol)
+        db, hub = app.state.db, app.state.hub
+
+        async def refuse():
+            # Accepted first, so the browser receives 1008 and stops retrying.
+            await socket.accept(subprotocol=protocol)
+            await socket.close(code=1008)
+
+        if session_id == PSTN_CHANNEL:
+            # The live feed carries phone calls only. Without the console key it is masked and read-only,
+            # and only an operator may widen it to simulator calls with live_only=false.
+            token = operator_token(socket)
+            operator = operator_authorized(token)
+            if (token and not operator) or not (operator or public_live_view()):
+                await refuse()
+                return
+            channel = ALL_CHANNEL if operator and not live_only else PSTN_CHANNEL
+            await serve_console(socket, db, hub, channel, subprotocol=protocol, public=not operator)
+            return
+        try:
+            caller_hash = session_hash(session_id)
+        except HTTPException:
+            await refuse()
+            return
+        view = session_id if session_id.startswith(VIEW_PREFIX) else None
+        await serve_console(socket, db, hub, caller_hash, subprotocol=protocol, view=view)
 
     @app.get("/api/state/{session_id}")
     async def state(session_id: str):
-        return snapshot(app.state.db, app.state.hub, session_hash(session_id))
+        current = snapshot(app.state.db, app.state.hub, session_hash(session_id))
+        return public_snapshot(current, session_id) if session_id.startswith(VIEW_PREFIX) else current
 
     @app.get("/api/cases/{case_id}/audit")
     async def audit(case_id: str):
@@ -234,6 +267,8 @@ def create_app() -> FastAPI:
     async def reset(session_id: str, request: Request):
         if (origin := request.headers.get("origin")) and not origin_allowed(origin):
             raise HTTPException(403, "Origin not allowed.")
+        if session_id.startswith(VIEW_PREFIX):
+            raise HTTPException(403, "Live views are read-only.")
         caller_hash = session_hash(session_id)
         if caller_hash in app.state.hub.active:
             raise HTTPException(409, "End the active call before resetting the case.")

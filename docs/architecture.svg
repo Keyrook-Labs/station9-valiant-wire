@@ -36,7 +36,7 @@
 
   <!-- Header -->
   <text x="44" y="58" class="title">STATION 9: VALIANT WIRE · TWILIO CONVERSATIONRELAY ARCHITECTURE</text>
-  <text x="44" y="78" class="sub">A 1987 North Sea Maritime Mystery over Twilio ConversationRelay · DTMF Extensions · EN↔FR · Barge-In Rollback · Caller Memory</text>
+  <text x="44" y="78" class="sub">A 1987 North Sea Maritime Mystery over Twilio ConversationRelay · DTMF Extensions · EN↔FR · Heard-Only Barge-In · Cross-Examination</text>
   <line x1="44" y1="92" x2="1076" y2="92" stroke="rgba(236,228,212,0.12)" />
 
   <!-- Left Column: Caller Channels -->
@@ -45,7 +45,7 @@
   <text x="60" y="156" class="box-h">PSTN Phone Caller</text>
   <text x="60" y="176" class="box-t">Dials Twilio Number</text>
   <text x="60" y="194" class="box-t">Voice + Phone Keypad</text>
-  <text x="60" y="212" class="box-t">(DTMF 0–3, Vault 7419)</text>
+  <text x="60" y="212" class="box-t">(DTMF 0–3, vault code)</text>
 
   <rect x="44" y="256" width="210" height="104" rx="4" class="panel" />
   <text x="60" y="280" class="box-h">Browser WebRTC Call</text>
@@ -57,7 +57,7 @@
   <text x="60" y="404" class="box-h">1987 Intercept Console</text>
   <text x="60" y="424" class="box-t">React + Web Audio DTMF</text>
   <text x="60" y="442" class="box-t">ConversationRelay Simulator</text>
-  <text x="60" y="460" class="box-t">Live Transcript + Rollback</text>
+  <text x="60" y="460" class="box-t">Cross-Exam + Lock Proofs</text>
   <text x="60" y="478" class="box-t">Tape Deck + Evidence Desk</text>
 
   <!-- Middle-Left: Twilio Voice Edge -->
@@ -79,29 +79,29 @@
   <rect x="580" y="132" width="256" height="362" rx="4" class="panel" />
   <text x="596" y="158" class="box-h">POST /twiml/voice</text>
   <text x="596" y="176" class="box-t">Emits &lt;ConversationRelay&gt;</text>
-  <text x="596" y="192" class="box-t">+ en-US/fr-FR voices</text>
+  <text x="596" y="192" class="box-t">+ en-US/fr-FR, STT hints</text>
 
   <line x1="596" y1="208" x2="820" y2="208" stroke="rgba(236,228,212,0.12)" />
 
   <text x="596" y="230" class="box-h">WS /ws/relay (RelaySession)</text>
   <text x="596" y="248" class="box-t">• setup / prompt / dtmf</text>
-  <text x="596" y="266" class="box-t">• interrupt task cancel</text>
-  <text x="596" y="284" class="box-t">• history prefix rollback</text>
+  <text x="596" y="266" class="box-t">• heard-only rollback</text>
+  <text x="596" y="284" class="box-t">• timed key/hang-up cuts</text>
   <text x="596" y="302" class="box-t">• text / play / language</text>
 
   <line x1="596" y1="318" x2="820" y2="318" stroke="rgba(236,228,212,0.12)" />
 
-  <text x="596" y="340" class="box-h">4-Extension Story State</text>
+  <text x="596" y="340" class="box-h">Server-Owned Story State</text>
   <text x="596" y="358" class="box-t">Ext 0: Maren (Radar/Crate)</text>
   <text x="596" y="376" class="box-t">Ext 1: Dr. Moreau (EN↔FR)</text>
-  <text x="596" y="394" class="box-t">Ext 2: Viktor (Barge-In!)</text>
-  <text x="596" y="412" class="box-t">Ext 3: Tape Vault (7419)</text>
+  <text x="596" y="394" class="box-t">Ext 2: Viktor Cross-Exam</text>
+  <text x="596" y="412" class="box-t">Ext 3: Vault Clearance Gate</text>
 
   <line x1="596" y1="428" x2="820" y2="428" stroke="rgba(236,228,212,0.12)" />
 
   <text x="596" y="450" class="box-h">ConsoleLiveHub Fan-Out</text>
-  <text x="596" y="468" class="box-t">WS /ws/console/{sessionId}</text>
-  <text x="596" y="484" class="box-t">Real-time state + frames</text>
+  <text x="596" y="468" class="box-t">PSTN-only masked live feed</text>
+  <text x="596" y="484" class="box-t">Pinned read-only call views</text>
 
   <!-- Right Column: LLM, Persistence, Audio -->
   <text x="880" y="120" class="tag">04 · AI, STATE &amp; MEDIA</text>
@@ -116,7 +116,7 @@
   <text x="896" y="288" class="box-h">SQLite WAL Persistence</text>
   <text x="896" y="308" class="box-t">• Salted SHA-256 callers</text>
   <text x="896" y="326" class="box-t">• Cross-call memory</text>
-  <text x="896" y="344" class="box-t">• interrupted_tail log</text>
+  <text x="896" y="344" class="box-t">• Redacted before write</text>
   <text x="896" y="362" class="tag-red">• Atomic rate_limits</text>
 
   <rect x="880" y="400" width="196" height="94" rx="4" class="panel" />
@@ -136,10 +136,10 @@
 
   <!-- Browser Simulator direct WS + Console live feed -->
   <path d="M 254 422 L 548 422 L 548 292 L 580 292" class="edge-green" marker-end="url(#arr-green)" />
-  <text x="312" y="414" class="lbl">Simulator WS /ws/sim (identical ConversationRelay JSON)</text>
+  <text x="312" y="414" class="lbl">Simulator WS /ws/sim (same JSON)</text>
 
   <path d="M 580 468 L 254 468" class="edge-green" marker-end="url(#arr-green)" />
-  <text x="312" y="460" class="lbl">Live fan-out WS /ws/console/{sessionId} (state + rollback + frames)</text>
+  <text x="312" y="460" class="lbl">Live WS /ws/console (heard only)</text>
 
   <!-- Backend to AI / DB / Audio -->
   <path d="M 836 196 L 880 196" class="edge-amber" marker-end="url(#arr-amber)" marker-start="url(#arr-amber)" />
@@ -149,5 +149,5 @@
   <!-- Bottom Footer Strip -->
   <rect x="44" y="520" width="1032" height="58" rx="4" class="panel" />
   <text x="60" y="544" class="tag">ANTI-FRAUD &amp; PRODUCTION GUARDRAILS</text>
-  <text x="60" y="564" class="box-t">HMAC-SHA1 Twilio Signature (HTTP+WS) · E.164 Salted Hashing · Outbound Gated by OUTBOUND_API_KEY + Per-IP/Dest Rate Limits · 74/74 Automated Tests</text>
+  <text x="60" y="564" class="box-t">HMAC-SHA1 Signatures (HTTP+WS) · Salted Caller Hashes · Numbers &amp; SIDs Redacted Before Storage · Gated, Rate-Limited Outbound · 306 Tests</text>
 </svg>

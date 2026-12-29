@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  CHARS_PER_SECOND, DTMF_FREQUENCIES, DTMF_KEYS, Speaker, armFoley, cuePath, foleyReady, playFoley, resetFoley,
-  sentenceBoundary, setFoleyMuted, spokenPrefix,
+  CHARS_PER_SECOND, DTMF_FREQUENCIES, DTMF_KEYS, Speaker, armFoley, cuePath, foleyReady, playDtmf, playFoley,
+  resetFoley, sentenceBoundary, setFoleyMuted, spokenPrefix,
 } from './audio';
 import { BEATS, DEMO_LINES, VIKTOR_CUT_MS, isDemo } from './demo';
 import { isUnsaved, utcStamp } from './components/InterceptTranscript';
@@ -75,6 +75,28 @@ describe('interrupt slicing', () => {
     expect(LINE.startsWith(prefix)).toBe(true);
     expect(speaker.active).toBe(false);
     expect(changes.at(-1)).toBe(false);
+  });
+
+  it('places a cut by the clock when a background tab has not ticked the timer', () => {
+    vi.useFakeTimers();
+    const speaker = new Speaker(undefined, () => Promise.resolve(), null);
+    speaker.update(LINE, true);
+    // The segment starts on the next microtask; then the clock moves on while no timer fires.
+    return Promise.resolve().then(() => {
+      vi.setSystemTime(Date.now() + 1500);
+      expect(speaker.interrupt()).toBe(spokenPrefix(LINE, 1.5 * CHARS_PER_SECOND));
+    });
+  });
+
+  it('creates no audio context before the first user gesture, so nothing warns', () => {
+    const created = vi.fn();
+    vi.stubGlobal('AudioContext', class {
+      constructor() { created(); }
+    });
+    vi.stubGlobal('navigator', { userActivation: { hasBeenActive: false } });
+    playDtmf('1');
+    expect(created).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it('goes idle after speaking a streamed turn to the end', async () => {
@@ -166,7 +188,7 @@ describe('ConversationRelay stream', () => {
   });
 
   it('hides the live row once the server has saved the turn', () => {
-    const saved = { role: 'assistant', text: 'Maren here.', interrupted_tail: ' Go on.' } as TranscriptTurn;
+    const saved = { role: 'assistant', text: 'Maren here.', cut: true } as TranscriptTurn;
     const live = { text: 'Maren here. Go on.', extension: '0', language: 'en-US' } as const;
     expect(isUnsaved(live, [saved])).toBe(false);
     expect(isUnsaved(live, [])).toBe(true);
@@ -232,7 +254,7 @@ describe('remote call deck', () => {
     });
   const rollback: ConsoleMessage = {
     type: 'rollback', sessionId: 'a'.repeat(64), interruptionCount: 1,
-    rollback: { turnId: 3, spokenPrefix: 'I was at Pier Two', interruptedTail: ' until 21:30.' },
+    rollback: { turnId: 3, spokenPrefix: 'I was at Pier Two', unheardChars: 13, frames: [] },
   };
   const feed = (messages: [number, ConsoleMessage][]): RemoteDeck =>
     messages.reduce((deck, [at, message]) => nextRemoteDeck(deck, message, at), IDLE_DECK);
@@ -344,13 +366,13 @@ describe('guided replay', () => {
   });
 
   it('walks all four extensions and dials the vault code', () => {
-    // Standby, then one beat per extension.
-    expect(BEATS).toHaveLength(5);
+    // Standby, one beat per extension, with Viktor's weak accusation and his cross-examination apart.
+    expect(BEATS).toHaveLength(6);
     expect(DEMO_LINES.pin.join('')).toBe('7419');
     expect(DEMO_LINES.cable).toMatch(/^Bonjour/);
-    // Viktor's alibi at 15 characters a second: the cut lands on "Pier Two", before "until twenty-one thirty".
-    const alibi = 'Harbor Engineering, Lind speaking. Make it quick. I was at Pier Two until twenty-one thirty,';
-    expect(spokenPrefix(alibi, (VIKTOR_CUT_MS / 1000) * CHARS_PER_SECOND)).toMatch(/I was at Pier Two$/);
+    // Viktor's alibi at 15 characters a second: the cut lands after the hour, so the alibi is on record.
+    const alibi = 'Harbor Engineering, Lind speaking. Make it quick. I was at Pier Two until twenty-one thirty, checking the winch relays,';
+    expect(spokenPrefix(alibi, (VIKTOR_CUT_MS / 1000) * CHARS_PER_SECOND)).toMatch(/until twenty-one thirty, checking$/);
   });
 });
 
