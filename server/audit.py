@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 
 from . import story
-from .db import Database, redact
+from .db import PHONE_IN_TEXT, Database, mask
 
 SCHEMA = "station9.audit/v1"
 FRAME_LIMIT = 2000
@@ -50,16 +50,15 @@ PHONES = re.compile(
 def scrub(text: str, *, free_text: bool = True) -> str:
     """Masks configured secrets, anything shaped like a Twilio or LLM credential, and phone numbers.
 
+    Each is found even when invisible characters split it or look-alike ones spell it (`db.mask`).
     Machine identifiers pass `free_text=False`, because their digit runs are not phone numbers.
     """
-    for name in SECRET_ENV:
-        value = os.getenv(name, "").strip()
-        if len(value) >= 6:
-            text = text.replace(value, REDACTED)
-    text = URL_LOGIN.sub(REDACTED, text)
-    text = AUTHORIZATION.sub(rf"\1 {REDACTED}", text)
-    text = redact(KEYS.sub(REDACTED, text))
-    return PHONES.sub("[phone]", text) if free_text else text
+    rules = [(re.compile(re.escape(value)), REDACTED)
+             for value in (os.getenv(name, "").strip() for name in SECRET_ENV) if len(value) >= 6]
+    rules += [(URL_LOGIN, REDACTED), (AUTHORIZATION, rf"\1 {REDACTED}"), (KEYS, REDACTED), (PHONE_IN_TEXT, "[phone]")]
+    if free_text:
+        rules.append((PHONES, "[phone]"))
+    return mask(text, *rules)
 
 
 def case_ref(caller_hash: str) -> str:

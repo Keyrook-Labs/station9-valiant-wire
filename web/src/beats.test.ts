@@ -82,6 +82,8 @@ describe('beat stepper', () => {
     }));
     expect(standbyHtml).toContain('Vault Opened');
     expect(standbyHtml).not.toContain('7-4-1-9');
+    // Nor do the hover tooltips on a fresh case give a timestamp, the beacon or its code away.
+    expect(standbyHtml).not.toMatch(/\d\d:\d\d|Beacon|74/);
 
     const solvedHtml = renderToStaticMarkup(createElement(BeatStepper, {
       reached: BEATS.map((beat) => beat.id), beat: 'safe', status: 'solved', fresh: false, onJump: () => undefined,

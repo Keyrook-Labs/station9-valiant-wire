@@ -52,7 +52,7 @@ The Protocol Inspector's telemetry reads the same feed (`web/src/telemetry.ts`).
 
 ## 4. Data & Security Boundaries
 
-- **Privacy-preserving persistence (`server/db.py`):** SQLite in WAL mode stores caller progression keyed only by salted SHA-256 hashes — raw E.164 numbers are never persisted in plaintext, and numbers in transcripts/protocol logs are redacted.
+- **Privacy-preserving persistence (`server/db.py`):** SQLite in WAL mode stores caller progression keyed only by salted SHA-256 hashes — raw E.164 numbers are never persisted in plaintext, and numbers in transcripts/protocol logs are redacted, including spaced ones and ones split by invisible characters (`redact` in `server/db.py`).
 - **Anti-fraud outbound protection (`server/twilio_security.py`):** `POST /api/call/outbound` defaults to disabled (`OUTBOUND_CALL_ENABLED=false`), requires `X-Outbound-Key` (`OUTBOUND_API_KEY`), validates strict E.164 format, and enforces atomic SQLite per-IP, per-destination, and global hourly limits.
 - **No-store API headers & loopback CORS:** All `/api/*` responses include `Cache-Control: no-store`.
 - **Simulator isolation (`simulator_ids` in `server/relay.py`):** on `/ws/sim`, and on `/ws/relay` without a verified signature, the `setup` frame's `callSid`, `sessionId` and `customParameters.sessionId` must each be absent, empty or `SIM-…`. Anything else, such as a real `CA…` CallSid or a caller hash (with or without the prefix), closes the socket with `1008` before a case is opened or a row is written. A missing `callSid` is issued as `SIM-<16 hex>`. `SIM-x` and `x` name the same simulator case, so REST and `/ws/console` ids are unchanged. Simulator cases sit in their own hash namespace and cannot resolve to a phone caller's. Real calls therefore need `TWILIO_AUTH_TOKEN`. `Origin` can be forged outside a browser, so the simulator socket can still be used to spend LLM credit.
@@ -73,6 +73,8 @@ Clue, contradiction and patch times come from the `case_log` table, written as e
 
 **Redaction.** Each frame type has an allowlist of payload fields, so anything else a client puts on a frame is left out. Strings are then scrubbed of the configured secrets' values, Twilio SIDs and tokens, OpenAI, Anthropic and Google key shapes, JWTs and `Bearer` headers, and phone numbers written in E.164, spaced, dashed or as digit words. The session id and caller hash, which would open the case, are replaced by a `case-…` reference. Pattern matching cannot catch every way of saying a number, so read a file before publishing it.
 
+**Invisible characters (v1.7, `mask` in `server/db.py`).** Each pattern runs twice: on the text as sent, and on a normalized copy (NFKC, with format characters, variation selectors, fillers and non-space controls removed). A match in the copy is mapped back to the characters it came from, and only that span is masked. Ordinary English and French lines come through unchanged, narrow no-break spaces, ellipses and accents included. The second pass keeps the first one's finds: in `ref\u200b2025550112` the hidden character is all that separates the number from the word.
+
 ## 6. Keyboard Deck and Case Brief (v1.6)
 
 - **Router (`web/src/shortcuts.ts`).** `routeShortcut` is a pure function from a key press and the console state to one action: patch (with the same `patchDigits` sequence as a jack click), cut in, mute, keycard or dismiss. It returns nothing when the target is a text field, select, button or `role="button"`, when Ctrl, ⌘ or Alt is held, on key repeat, and while a modal sheet is up. `Escape` is the exception, since it only closes things. Outside modal sheets, a pointer click releases focus from the button it hit, so the next key is not swallowed. Keyboard focus is left where it is.
@@ -81,4 +83,4 @@ Clue, contradiction and patch times come from the `case_log` table, written as e
 
 ## 7. Verification
 
-v1.6.0 has 238 automated tests: 109 pytest (`.venv/bin/pytest -q`) and 129 Vitest (`cd web && npm test`).
+v1.7.0 has 240 automated tests: 111 pytest (`.venv/bin/pytest -q`) and 129 Vitest (`cd web && npm test`).

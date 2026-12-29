@@ -176,7 +176,7 @@ Known exposure on a public host:
 7. Press `3`, wait, then dial `7419`. Expect the unlock sound and **CASE CLOSED**.
 8. Hang up and call again. Expect "Welcome back to Station Nine."
 
-Also try pressing a key while a character is still talking. The TwiML does not set `reportInputDuringAgentSpeech`, and Twilio's [current default is `none`](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay), so the key may stop the audio without reaching the app. If you see that, add `"reportInputDuringAgentSpeech": "any"` to the `ConversationRelay` attributes in `twiml_response` (`server/app.py`) and redeploy.
+Also try pressing a key while a character is still talking. The TwiML sets `reportInputDuringAgentSpeech="any"` (`twiml_response` in `server/app.py`) because Twilio's [default has been `none`](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay) since May 2025. The key should stop the audio and act at once. If the audio stops and nothing else happens, look for its `dtmf` frame in Protocol Inspector and check that the deployed build is current.
 
 What the console shows for a followed phone call: patch cord, transcript, clues, chart, vault digits, protocol frames and the tape deck. The deck is driven by the relay frames (`play`, `text`, `rollback`), not by the call audio, and times each reply from its length, so the reels can stop a moment before or after Twilio's voice.
 

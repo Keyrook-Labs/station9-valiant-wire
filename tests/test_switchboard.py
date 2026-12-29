@@ -112,7 +112,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="1.6.0")
+                                   activeCalls=0, version="1.7.0")
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -989,7 +989,7 @@ def test_audit_schema_for_a_solved_case(client):
     assert list(report) == ["schema", "generatedAt", "service", "case", "redaction", "wire", "frames",
                             "clueProgression", "contradiction", "channelPatches"]
     assert report["schema"] == "station9.audit/v1"
-    assert report["service"] == {"title": story.TITLE, "version": "1.6.0"}
+    assert report["service"] == {"title": story.TITLE, "version": "1.7.0"}
     assert report["case"] == {
         "ref": report["case"]["ref"], "solved": True, "active": False, "calls": 1, "activeExtension": "3",
         "language": "en-US", "trust": 50, "suspicion": 20, "interruptions": 1}
@@ -1110,6 +1110,75 @@ def test_audit_masks_phone_numbers_and_credentials(client, monkeypatch):
     assert set(interrupt["payload"]) == {"utteranceUntilInterrupt", "durationUntilInterruptMs"}
     caller = client.app.state.db.identity("demo-beats", "simulator")
     assert caller not in text and "demo-beats" not in text
+
+
+# A hidden character splits a number or token on the wire without changing what a reader sees.
+# Each entry maps what the caller sends to what the export must say in its place.
+SPLIT_NUMBERS = {
+    "+1\u200b4155550112": "[phone]",
+    "+1\u200b415\u200b555\u200b0112": "[phone]",
+    "+47\u00ad12\u00ad34\u00ad56\u00ad78": "[phone]",   # soft hyphens
+    "+4712\u200b345678": "[phone]",
+    "+1\u2060415555 0112": "[phone]",                   # word joiner, then a spoken space
+    "+47\ufe0f12\ufe0f34\ufe0f56\ufe0f78": "[phone]",   # variation selectors
+    "\uff0b\uff11\uff14\uff11\uff15\uff15\uff15\uff10\uff11\uff11\uff12": "[phone]",   # full-width
+    "+4712 345 678": "[phone]",                         # no hidden character: write-time masking stopped at +4712
+}
+SPLIT_AT_EXPORT = {
+    "202\ufeff555\ufeff0112": "[phone]",
+    "t\u200bwo zero two five five five zero one one two": "[phone]",
+    "ref\u200b2025550112": "ref\u200b[phone]",          # the hidden character is all that parts word and number
+    "AC\u200b" + "8" * 32: "[redacted]",
+    "AC" + "8" * 16 + "\ufeff" + "8" * 16: "[redacted]",
+    "sk-proj-a1B2a1B2\u2060a1B2a1B2": "[redacted]",
+    "eyJhbGciOiJIUzI1NiJ9.eyJpc3Mi\u200bOiJmaXh0dXJlIn0.c2lnbmF0dXJl": "[redacted]",
+    "Bearer abc\u200bdef123456.ghijkl": "Bearer [redacted]",
+    "fixture-\u00adconsole-key": "[redacted]",
+}
+
+
+def test_audit_masks_numbers_and_tokens_split_by_invisible_characters(client, monkeypatch):
+    monkeypatch.setenv("CONSOLE_API_KEY", "fixture-console-key")
+    cases = SPLIT_NUMBERS | SPLIT_AT_EXPORT
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, session="demo-beats")
+        for value in cases:
+            prompt(socket, f"Note {value} end.")
+            speech(socket)
+        socket.send_json({"type": "interrupt",
+                          "utteranceUntilInterrupt": "+1\u200b415\u200b555\u200b0112 AC\u200b" + "8" * 32})
+        dial(socket, "1")
+        speech(socket)
+    frames = audit(client)["frames"]
+    sent = [frame["payload"]["voicePrompt"] for frame in frames if frame["type"] == "prompt"]
+    assert sent == [f"Note {masked} end." for masked in cases.values()]
+    interrupt = next(frame for frame in frames if frame["type"] == "interrupt")
+    assert interrupt["payload"]["utteranceUntilInterrupt"] == "[phone] [redacted]"
+    # E.164-style numbers are masked before they are stored, so the console never holds them either.
+    saved = state(client, "demo-beats")
+    heard = [turn["text"] for turn in saved["transcripts"] if turn["role"] == "user"]
+    assert heard[:len(SPLIT_NUMBERS)] == ["Note [phone] end."] * len(SPLIT_NUMBERS)
+    logged = [event["payload"]["voicePrompt"] for event in saved["protocolEvents"] if event["frame_type"] == "prompt"]
+    assert logged[:len(SPLIT_NUMBERS)] == heard[:len(SPLIT_NUMBERS)]
+
+
+def test_audit_leaves_ordinary_english_and_french_exactly_as_sent(client):
+    """Redaction reads a normalized copy of each line. None of that may show up in the line itself."""
+    lines = [
+        "The radar went dark at 21:14, six minutes before the distress call in 1987.",
+        "Qui a effac\u00e9 la bande quatre\u202f? \u00c0 21\u00a0h\u00a022\u2026 n\u2019est-ce pas\u202f!",
+        "\u00ab\u00a0Code soixante-quatorze. D\u00e9routez le Valiant vers la balise.\u00a0\u00bb \u2014 Moreau",
+        "Un, deux, trois\u00a0: \ufb01le \u2116 7 lists 4 crates, 10\u2009000 crowns and an e\u0301quipage of 9\u00bd.",
+        "A soft\u00adhyphen, a zero\u200bwidth space and \U0001f469\u200d\u2708\ufe0f stay as they came.",
+    ]
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket, session="demo-beats")
+        for line in lines:
+            prompt(socket, line)
+            speech(socket)
+    frames = audit(client)["frames"]
+    assert [frame["payload"]["voicePrompt"] for frame in frames if frame["type"] == "prompt"] == lines
+    assert [turn["text"] for turn in state(client, "demo-beats")["transcripts"] if turn["role"] == "user"] == lines
 
 
 def test_audit_masks_a_twilio_call_sid_and_keeps_simulator_ids(client, monkeypatch):

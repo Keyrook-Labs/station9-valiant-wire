@@ -204,6 +204,8 @@ describe('hardware deck', () => {
     expect(FIELD_NOTES['3'][0].digits?.join('')).toBe('*7419');
     expect(visibleFieldNotes('3', false)).toEqual([]);
     expect(visibleFieldNotes('3', true)).toEqual(FIELD_NOTES['3']);
+    // Standby shows extension 0, so its notes give no timestamp away.
+    expect(visibleFieldNotes('0', false).map((lead) => lead.label).join()).not.toMatch(/\d\d:\d\d/);
     expect(visibleFieldNotes('0', false)).toEqual(FIELD_NOTES['0']);
   });
 

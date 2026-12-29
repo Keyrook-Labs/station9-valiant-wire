@@ -28,7 +28,7 @@ export const BEATS: readonly Beat[] = [
     unlocks: [], focus: null, compare: false },
   { id: 'harbour', label: 'Harbour Check', detail: 'Ext 0: Maren on the radar blackout and the Bergen manifest',
     unlocks: ['logbook_gap', 'manifest_weight'], focus: 'manifest_weight', compare: false },
-  { id: 'lighthouse', label: 'Lighthouse Signal', detail: 'Ext 1: the French cable to Beacon 74, then the Tape 4 wipe',
+  { id: 'lighthouse', label: 'Lighthouse Signal', detail: 'Ext 1: the French cable, then the Tape 4 wipe',
     unlocks: ['french_cable', 'tape4_erasure'], focus: 'french_cable', compare: false },
   { id: 'contradiction', label: 'Contradiction Caught', detail: 'Ext 2: cut Viktor off mid-alibi, then confront him',
     unlocks: ['viktor_alibi', 'vault_suffix'], focus: 'viktor_alibi', compare: true },

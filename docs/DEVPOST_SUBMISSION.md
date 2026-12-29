@@ -81,7 +81,8 @@ Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for c
 - **Tactile keyboard deck (v1.6).** `0` to `3` patch the cord with the same keypad sequence as a jack click, `I` cuts in, `M` mutes and `?` opens a brass-and-card operator keycard. Keys are ignored in text fields, on focused buttons and with Ctrl, ⌘ or Alt.
 - **Admiralty case brief (v1.6).** One click saves the dossier as Markdown: exhibits, D1 to D4, the French cable with its English, the 21:22 contradiction and the wire figures. Exported mid-case it shows `SEALED` digits and no spoilers, with phone numbers and token shapes masked.
 - **Simulator isolation (v1.6).** A browser can never present a real CallSid: unsigned connections are limited to `SIM-` ids and closed with `1008` otherwise.
-- 238 automated tests (109 backend, 129 frontend) cover keyboard routing, the case brief's spoiler, redaction and Markdown rules, simulator isolation, signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions, the guided replay script, evidence cross-links, inspector telemetry, digit provenance, the dossier, the beat jumps and the audit export's schema and redaction.
+- **Redaction that sees through invisible characters (v1.7).** A zero-width space or soft hyphen inside a phone number or API key no longer gets it past the server's masking, and ordinary English and French lines are left exactly as sent.
+- 240 automated tests (111 backend, 129 frontend) cover keyboard routing, the case brief's spoiler, redaction and Markdown rules, simulator isolation, signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions, the guided replay script, evidence cross-links, inspector telemetry, digit provenance, the dossier, the beat jumps and the audit export's schema and redaction, including numbers and tokens split by invisible characters.
 
 ## What we learned
 
@@ -143,7 +144,7 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 > - Phone numbers are stored only as salted SHA-256 hashes and redacted from stored transcripts and protocol logs. Speech is processed by Twilio and, if a model is configured, the LLM provider.
 > - Outbound calling is disabled by default. When enabled it requires a secret key, strict E.164 input, and SQLite-backed per-IP, per-destination and global hourly limits.
 > - The operator view of live calls requires a separate console key.
-> - The wire log export masks phone numbers and Twilio and LLM credentials, carries only known fields of control frames, and replaces the session id with a case reference. It is readable by whoever holds the case's session id, like the console itself.
+> - The wire log export masks phone numbers and Twilio and LLM credentials, including ones split by zero-width or other invisible characters, carries only known fields of control frames, and replaces the session id with a case reference. It is readable by whoever holds the case's session id, like the console itself.
 > - Twilio and LLM keys are host secrets, not in the repository or image.
 > - Known limits: origin headers can be forged outside a browser, so the simulator socket and the unauthenticated Voice SDK token endpoint can be used to consume credit. We bound this with `<LLM spending limit>` and a Twilio usage alert.
 

@@ -7,13 +7,20 @@ import re
 import secrets
 import sqlite3
 import time
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
 from .story import case_summary, new_state
 
 DEFAULT_PATH = Path(".cache/switchboard9.sqlite")
-PHONE_IN_TEXT = re.compile(r"(?<!\d)\+[1-9][0-9]{1,14}(?!\d)")
+# E.164: whole, or else spaced out, or else a short run. A spaced number is taken whole, so no tail is left.
+PHONE_IN_TEXT = re.compile(
+    r"(?<!\d)\+[1-9](?:[0-9]{7,14}(?!\d)|(?:[\s().\-]{0,2}[0-9]){6,14}(?!\d)|[0-9]{1,14}(?!\d))")
+# Characters that show nothing but can part a number or token in two: format characters (category Cf),
+# and these controls, blank marks and fillers. It covers INVISIBLE in web/src/caseBrief.ts and more.
+BLANK = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164"
+                   r"\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS callers (
@@ -49,8 +56,51 @@ def hash_caller(number: str, salt: str) -> str:
     return hashlib.sha256(f"{salt}\0{number}".encode()).hexdigest()
 
 
+def visible(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """The text as it reads (NFKC, hidden characters gone) and the span of `text` behind each character."""
+    glyphs: list[list] = []
+    for index, char in enumerate(text):
+        if unicodedata.category(char) == "Cf" or BLANK.match(char):
+            continue
+        if glyphs and unicodedata.combining(char):
+            glyphs[-1][0] += char
+            glyphs[-1][2] = index + 1
+        else:
+            glyphs.append([char, index, index + 1])
+    read, spans = [], []
+    for chars, start, end in glyphs:
+        folded = unicodedata.normalize("NFKC", chars)
+        read.append(folded)
+        spans += [(start, end)] * len(folded)
+    return "".join(read), spans
+
+
+def mask(text: str, *rules: tuple[re.Pattern[str], str]) -> str:
+    """`pattern.sub` for each `(pattern, replacement)` in turn, also matching through hidden characters.
+
+    Matches in the text as sent and as it reads are both masked. Every other character is left as it was.
+    """
+    seen = None
+    for pattern, replacement in rules:
+        found = [(match.start(), match.end(), match.expand(replacement)) for match in pattern.finditer(text)]
+        if not text.isascii() or BLANK.search(text):
+            seen = seen or visible(text)  # read once, and again only after a rule changes the text
+            read, spans = seen
+            found += [(spans[match.start()][0], spans[match.end() - 1][1], match.expand(replacement))
+                      for match in pattern.finditer(read)]
+        if not found:
+            continue
+        pieces, done = [], 0
+        for start, end, value in sorted(found, key=lambda item: (item[0], -item[1])):
+            if start >= done:
+                pieces += (text[done:start], value)
+            done = max(done, end)  # an overlapping match widens the mask before it
+        text, seen = "".join(pieces) + text[done:], None
+    return text
+
+
 def redact(text: str) -> str:
-    return PHONE_IN_TEXT.sub("[phone]", text)
+    return mask(text, (PHONE_IN_TEXT, "[phone]"))
 
 
 def redact_payload(value):

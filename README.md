@@ -6,17 +6,17 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-238%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.6.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-240%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.7.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
 
 | Standby: the switchboard before the first call | Solved: the `?demo=1` guided replay, with lock proof D1 picked |
 | --- | --- |
-| ![Station 9 console on standby: patch bay, reel-to-reel deck, four sealed lock proofs, the case beat rail, blank teleprinter paper and an empty Admiralty chart](docs/screenshot-standby.png) | ![Station 9 console after the guided replay: lock proofs D1 to D4 lit amber with D1 picked, its French cable inked on the wire intercept as Exhibit 03, its Beacon 74 pin ringed on the chart and clue 03 highlighted in the case ledger, Nixie tubes reading 7419 OPEN](docs/screenshot-solved.png) |
+| ![Station 9 console on standby: the ? keycard key in the header, patch bay, reel-to-reel deck, four sealed lock proofs, the case beat rail, blank teleprinter paper and an empty Admiralty chart](docs/screenshot-standby.png) | ![Station 9 console after the guided replay: lock proofs D1 to D4 lit amber with D1 picked, its French cable inked on the wire intercept as Exhibit 03, its Beacon 74 pin ringed on the chart and clue 03 highlighted in the case ledger, Nixie tubes reading 7419 OPEN](docs/screenshot-solved.png) |
 
-![Case Dossier: a typed 1987 Royal Navy and HM Coastguard incident report on manila paper, stamped DECLASSIFIED // STATION 9, with the verified 8-minute timeline contradiction, four digit proofs with their intercept quotes, and ConversationRelay telemetry](docs/screenshot-dossier.png)
+![Case Dossier: a typed 1987 Royal Navy and HM Coastguard incident report on manila paper, stamped DECLASSIFIED // STATION 9 under Print A4 Dossier, Export Case Brief (.md) and Copy Case Report keys, with the verified 8-minute timeline contradiction, four digit proofs with their intercept quotes, and ConversationRelay telemetry](docs/screenshot-dossier.png)
 
 *The Case Dossier after the same replay.* All three captures are 1280×800 from the mock-provider simulator (`LLM_PROVIDER=mock`), with no keys configured.
 
@@ -38,6 +38,12 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 4. **Companion 1987 Intercept Console & Zero-Friction Testing:**
    - **PSTN Phone Call / Twilio Voice JS SDK:** Dial the live Twilio number or press **Via Twilio** for a WebRTC call (`@twilio/voice-sdk`). While the console follows a live call, the tape deck tracks it from the relay frames on `/ws/console`: the deck rings on the `ring.wav` cue, the reels run while Twilio voices the streamed `text` tokens (timed from the reply length at 15 characters a second, plus 1.2 s), and every `rollback` jolts the reels backwards for 0.35 s with the VU needle pegged in the red.
    - **Built-in ConversationRelay Browser Simulator:** Speaks the exact same JSON frame protocol as `/ws/relay` (`setup`, `prompt`, `dtmf`, `interrupt`, `text`, `play`, `language`) on its own socket, `/ws/sim`, with real ITU-T Web Audio DTMF tones, procedural `.wav` cues, a reel-to-reel tape deck with VU meter, and a real-time Protocol Inspector drawer — works immediately even with zero paid API keys (`LLM_PROVIDER=mock`).
+
+### What's new in v1.7
+
+- **Redaction sees through invisible characters.** A zero-width space, soft hyphen, byte-order mark, word joiner or variation selector inside a phone number, Twilio SID, LLM key or configured secret no longer hides it from the server, and neither do full-width characters. Only the match is masked, so the rest of an English or French line stays character for character as it was sent.
+- **Spaced numbers are masked whole.** `+4712 345 678` used to be stored as `[phone] 345 678`. It is now `[phone]`.
+- **Standby gives nothing away.** The radar field note no longer prints 21:14, and the Lighthouse Signal tooltip no longer names Beacon 74.
 
 ### What the console adds in v1.6
 
@@ -132,7 +138,7 @@ Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook,
 ## Running Tests
 
 ```bash
-# Backend: 109 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns, safe digit provenance, dossier wire figures, beat cross-highlights, reel-digit filing, audit schema and redaction, SIM- id isolation and attempted hijacks of a live signed call)
+# Backend: 111 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns, safe digit provenance, dossier wire figures, beat cross-highlights, reel-digit filing, audit schema and redaction, numbers and tokens split by invisible characters, SIM- id isolation and attempted hijacks of a live signed call)
 .venv/bin/pytest -v
 
 # Frontend: TypeScript strict check + 129 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry, lock proofs, incident dossier, beat stepper, wire log export, keyboard router, keycard, sound mute, simulator socket ids, case brief spoilers, redaction and Markdown escaping)

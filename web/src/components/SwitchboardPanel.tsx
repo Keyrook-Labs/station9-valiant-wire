@@ -23,7 +23,7 @@ export interface Lead {
 /** At most two leads per extension, each matching a line the story engine answers. */
 export const FIELD_NOTES: Record<Extension, Lead[]> = {
   '0': [
-    { label: 'Ask: radar blackout (21:14)', prompt: 'What happened during the radar blackout?' },
+    { label: 'Ask: radar blackout', prompt: 'What happened during the radar blackout?' },
     { label: 'Ask: Bergen manifest', prompt: 'What does the Bergen manifest say about the cargo?' },
   ],
   '1': [
