@@ -28,6 +28,11 @@ export function newCallSid(): string {
   return `SIM-${Date.now().toString(36)}-${randomSuffix()}`;
 }
 
+/** A case id as the simulator socket accepts it. The server reads `SIM-x` and `x` as the same case. */
+export function simulatorId(sessionId: string): string {
+  return sessionId.startsWith('SIM-') ? sessionId : `SIM-${sessionId}`;
+}
+
 /** Joins ConversationRelay text tokens until the frame marked `last`. */
 export class TokenAssembler {
   private buffer = '';
@@ -69,8 +74,10 @@ export class RelayClient {
     sessionId: string,
     handlers: { frame: (frame: RelayServerFrame) => void; close: (code: number) => void },
   ) {
-    this.socket = new WebSocket(socketUrl('/ws/relay'));
-    this.socket.onopen = () => this.send({ type: 'setup', callSid: newCallSid(), customParameters: { sessionId } });
+    this.socket = new WebSocket(socketUrl('/ws/sim'));
+    this.socket.onopen = () => this.send({
+      type: 'setup', callSid: newCallSid(), customParameters: { sessionId: simulatorId(sessionId) },
+    });
     this.socket.onmessage = (event) => {
       const frame = parseRelayFrame(String(event.data));
       if (frame) handlers.frame(frame);

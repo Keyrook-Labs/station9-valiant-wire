@@ -6,8 +6,8 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-153%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.5.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-238%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.6.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
@@ -37,7 +37,14 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
    - Caller state (`callCount`, unlocked clues, trust/suspicion, contradictions, previous call summary) persists in SQLite WAL keyed by a salted SHA-256 hash of the caller's E.164 phone number (never storing plaintext phone numbers). Hang up and call back: Maren remembers exactly where you left off.
 4. **Companion 1987 Intercept Console & Zero-Friction Testing:**
    - **PSTN Phone Call / Twilio Voice JS SDK:** Dial the live Twilio number or press **Via Twilio** for a WebRTC call (`@twilio/voice-sdk`). While the console follows a live call, the tape deck tracks it from the relay frames on `/ws/console`: the deck rings on the `ring.wav` cue, the reels run while Twilio voices the streamed `text` tokens (timed from the reply length at 15 characters a second, plus 1.2 s), and every `rollback` jolts the reels backwards for 0.35 s with the VU needle pegged in the red.
-   - **Built-in ConversationRelay Browser Simulator:** Speaks the exact same `/ws/relay` JSON frame protocol (`setup`, `prompt`, `dtmf`, `interrupt`, `text`, `play`, `language`) with real ITU-T Web Audio DTMF tones, procedural `.wav` cues, a reel-to-reel tape deck with VU meter, and a real-time Protocol Inspector drawer — works immediately even with zero paid API keys (`LLM_PROVIDER=mock`).
+   - **Built-in ConversationRelay Browser Simulator:** Speaks the exact same JSON frame protocol as `/ws/relay` (`setup`, `prompt`, `dtmf`, `interrupt`, `text`, `play`, `language`) on its own socket, `/ws/sim`, with real ITU-T Web Audio DTMF tones, procedural `.wav` cues, a reel-to-reel tape deck with VU meter, and a real-time Protocol Inspector drawer — works immediately even with zero paid API keys (`LLM_PROVIDER=mock`).
+
+### What the console adds in v1.6
+
+- **Keyboard deck.** During a call `0` to `3` patch the cord, sending the same digits as a click on the jack (from the vault: `*`, `#`, then the extension). `I` hits **CUT IN** while it is armed, `M` mutes the console's own sounds (keypad tones, relay cues and hardware foley), `?` shows the Operator Keycard and `Esc` closes it. Keys are left alone while a text field or button has focus, and with Ctrl, ⌘ or Alt held. A mouse click no longer parks focus on a button, so the next key still works.
+- **Operator Keycard.** A brass-and-card reference plate, opened from the `?` key in the header. It is not modal, so the keys work while you read it.
+- **Case brief export.** **Case Dossier → Export Case Brief (.md)** saves `station9-brief-case-….md`: the exhibits on file, D1 to D4 (`SEALED` until earned), the Moreau cable in French and English, the timeline contradiction and the wire figures. It states nothing you have not found. Phone numbers and Twilio and LLM token shapes are masked, Markdown and HTML in quoted text are made inert, and it carries the wire log's case reference, never the session id.
+- **Simulator isolation.** The browser simulator has its own socket, `/ws/sim`. A connection without a verified Twilio signature, there or on `/ws/relay`, may only send ids that are empty or start with `SIM-`. Anything else, such as a real `CA…` CallSid, closes with `1008` before a call is opened.
 
 ### What the console adds in v1.5
 
@@ -49,7 +56,7 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 
 - **Lock proofs for the safe code.** Four cells above the keypad (`D1` to `D4`) start sealed. The French cable lights `D1` and `D2` (7, 4) with exhibit `EX-03`, and Viktor's reel digits light `D3` and `D4` (1, 9) with `EX-06` once he has said them. Click a lit cell to pick that clue: its ledger card, chart pin and intercept line light up together. A safe opened without the intercepts shows **NO PROOF**.
 - **Case Dossier.** The button in the case ledger opens a typed 1987 Royal Navy / HM Coastguard incident report, stamped **IN PROGRESS** until the safe opens and **DECLASSIFIED // STATION 9** after. It sets out the 21:22 versus 21:30 contradiction, each digit's source channel and intercept quote, and the ConversationRelay figures: channels patched, barge-ins handled, DTMF digits, total wire time and whether Twilio signed the call. **Print A4 Dossier** puts it on one page, and **Copy Case Report** copies it as plain text. It shows only what the case has unlocked.
-- **Case beat rail.** Keys under the intercept head jump to **Standby**, **Harbour Check**, **Lighthouse Signal**, **Contradiction Caught** or **Vault Opened** (which names the code only once the safe is open). A jump opens a throwaway case and winds it on over the real `/ws/relay` simulator in a few seconds, then leaves the call open for you to take over. Your own case is not touched; **Exit Replay** returns to it.
+- **Case beat rail.** Keys under the intercept head jump to **Standby**, **Harbour Check**, **Lighthouse Signal**, **Contradiction Caught** or **Vault Opened** (which names the code only once the safe is open). A jump opens a throwaway case and winds it on over the real simulator socket in a few seconds, then leaves the call open for you to take over. Your own case is not touched; **Exit Replay** returns to it.
 
 ### What the console adds in v1.3
 
@@ -61,7 +68,7 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 
 - **Hardware foley, Web Audio only.** A brass jack click when the cord seats in a new extension, a teleprinter tick as each intercept line prints, and a solenoid thump when you hit **CUT IN**. All three are synthesized (no samples). Nothing sounds until your first click or key press, and the browser's OS speech stays off unless you press **OS Voice**.
 - **A chart that plots the case.** The Admiralty sheet carries MV Valiant's dead-reckoning track out of Bergen. Each clue drops a numbered pin (`01` to `07`) with a short callout: the 21:14 to 21:20 radar gap in vermilion, the Bergen crate, Pier 2, the coastguard bearing to Beacon 74, the Tape 4 wipe, the reel digits, and finally the diversion course. A green radar sweep turns around Station 9 while a call is on (static under `prefers-reduced-motion`).
-- **Guided replay for judges.** Open [`/?demo=1`](#guided-replay) and the console plays the whole case on a fresh, unsaved session over the real `/ws/relay` simulator.
+- **Guided replay for judges.** Open [`/?demo=1`](#guided-replay) and the console plays the whole case on a fresh, unsaved session over the real relay protocol.
 
 ---
 
@@ -102,7 +109,7 @@ The replay and the beat jumps use their own `demo-…` session ids, kept out of 
 ### Connecting Live Twilio PSTN & Voice JS SDK
 
 1. Copy `.env.example` to `.env` and fill in your `PUBLIC_BASE_URL` (HTTPS tunnel or host), `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, and an LLM key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`).
-2. Configure your Twilio phone number's Voice webhook (`POST`) to:
+2. Configure your Twilio phone number's Voice webhook (`POST`) to the URL below. `TWILIO_AUTH_TOKEN` must be set, because an unsigned connection is treated as the browser simulator and a real call's `CA…` id is refused.
    ```
    https://<your-public-domain>/twiml/voice
    ```
@@ -125,10 +132,10 @@ Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook,
 ## Running Tests
 
 ```bash
-# Backend: 67 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns, safe digit provenance, dossier wire figures, beat cross-highlights, reel-digit filing, audit schema and redaction)
+# Backend: 109 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, barge-in rollback, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns, safe digit provenance, dossier wire figures, beat cross-highlights, reel-digit filing, audit schema and redaction, SIM- id isolation and attempted hijacks of a live signed call)
 .venv/bin/pytest -v
 
-# Frontend: TypeScript strict check + 86 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry, lock proofs, incident dossier, beat stepper, wire log export)
+# Frontend: TypeScript strict check + 129 Vitest tests (ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, live-call deck phases, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry, lock proofs, incident dossier, beat stepper, wire log export, keyboard router, keycard, sound mute, simulator socket ids, case brief spoilers, redaction and Markdown escaping)
 cd web && npm run typecheck && npm test
 ```
 

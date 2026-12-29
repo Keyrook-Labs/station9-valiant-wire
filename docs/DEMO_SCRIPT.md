@@ -101,7 +101,7 @@ Do not show the console key or your phone number. Blur the `sessionId` if you wi
 - **Digit cells.** Click a lit `D1`–`D4` cell to light its ledger card, chart pin and intercept line in one shot.
 - **Print A4 Dossier** gives a one-page prop for a desk shot.
 - **Protocol Inspector → Export Wire Log (.json)** saves the case's relay frames, clue order, contradiction proof and channel patches, with phone numbers and keys masked. Scroll the file for a B-roll shot of the evidence behind the console.
-- Test count, if you quote one: 153 automated tests (67 pytest, 86 Vitest).
+- Test count, if you quote one: 238 automated tests (109 pytest, 129 Vitest).
 
 ## Pre-upload check
 

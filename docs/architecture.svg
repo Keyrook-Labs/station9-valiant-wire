@@ -136,7 +136,7 @@
 
   <!-- Browser Simulator direct WS + Console live feed -->
   <path d="M 254 422 L 548 422 L 548 292 L 580 292" class="edge-green" marker-end="url(#arr-green)" />
-  <text x="312" y="414" class="lbl">Simulator WS /ws/relay (identical ConversationRelay JSON)</text>
+  <text x="312" y="414" class="lbl">Simulator WS /ws/sim (identical ConversationRelay JSON)</text>
 
   <path d="M 580 468 L 254 468" class="edge-green" marker-end="url(#arr-green)" />
   <text x="312" y="460" class="lbl">Live fan-out WS /ws/console/{sessionId} (state + rollback + frames)</text>

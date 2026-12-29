@@ -10,12 +10,13 @@ Station 9: Valiant Wire uses **Twilio ConversationRelay** as the real-time voice
    - Validates `X-Twilio-Signature` using exact HMAC-SHA1 over URL + sorted POST form parameters (`hmac.compare_digest`).
    - Returns `<Response><Connect><ConversationRelay url="wss://.../ws/relay" dtmfDetection="true" interruptible="true" ...>` with both `en-US` and `fr-FR` `<Language>` profiles pre-registered and a salted SHA-256 `callerSession` parameter.
 2. **Real-Time ConversationRelay WebSocket (`WS /ws/relay`):**
-   - Validates WebSocket `X-Twilio-Signature` on Twilio connections and origin checks on local simulator connections.
+   - Validates WebSocket `X-Twilio-Signature` on Twilio connections. A connection without a verified signature is treated as a simulator and held to the `SIM-` rule in section 4.
    - **Inbound frames handled:** `setup`, `prompt`, `dtmf`, `interrupt`, `error`, `info`.
    - **Outbound frames emitted:**
      - `{ "type": "text", "token": "...", "last": false | true }` — low-latency streamed LLM/story chunks.
      - `{ "type": "play", "source": "https://.../audio/<cue>.wav", "loop": 1, "interruptible": true }` — procedural analog sound effects (`ring.wav`, `patch_click.wav`, `radio_static.wav`, `vault_unlock.wav`, `vault_denied.wav`).
      - `{ "type": "language", "ttsLanguage": "fr-FR" | "en-US", "transcriptionLanguage": "fr-FR" | "en-US", ... }` — live mid-call voice & STT language switching when Dr. Henri Moreau quotes French cables or responds in French.
+3. **Browser Simulator WebSocket (`WS /ws/sim`):** the console's own calls. It runs the same `RelaySession` and frame protocol as `/ws/relay`, is admitted by origin, and is never treated as Twilio, even when a signature header is sent.
 
 ## 2. Exact Barge-In Rollback State Machine
 
@@ -54,6 +55,7 @@ The Protocol Inspector's telemetry reads the same feed (`web/src/telemetry.ts`).
 - **Privacy-preserving persistence (`server/db.py`):** SQLite in WAL mode stores caller progression keyed only by salted SHA-256 hashes — raw E.164 numbers are never persisted in plaintext, and numbers in transcripts/protocol logs are redacted.
 - **Anti-fraud outbound protection (`server/twilio_security.py`):** `POST /api/call/outbound` defaults to disabled (`OUTBOUND_CALL_ENABLED=false`), requires `X-Outbound-Key` (`OUTBOUND_API_KEY`), validates strict E.164 format, and enforces atomic SQLite per-IP, per-destination, and global hourly limits.
 - **No-store API headers & loopback CORS:** All `/api/*` responses include `Cache-Control: no-store`.
+- **Simulator isolation (`simulator_ids` in `server/relay.py`):** on `/ws/sim`, and on `/ws/relay` without a verified signature, the `setup` frame's `callSid`, `sessionId` and `customParameters.sessionId` must each be absent, empty or `SIM-…`. Anything else, such as a real `CA…` CallSid or a caller hash (with or without the prefix), closes the socket with `1008` before a case is opened or a row is written. A missing `callSid` is issued as `SIM-<16 hex>`. `SIM-x` and `x` name the same simulator case, so REST and `/ws/console` ids are unchanged. Simulator cases sit in their own hash namespace and cannot resolve to a phone caller's. Real calls therefore need `TWILIO_AUTH_TOKEN`. `Origin` can be forged outside a browser, so the simulator socket can still be used to spend LLM credit.
 
 ## 5. Wire Log Export (`station9.audit/v1`)
 
@@ -70,3 +72,13 @@ The Protocol Inspector's telemetry reads the same feed (`web/src/telemetry.ts`).
 Clue, contradiction and patch times come from the `case_log` table, written as each happens. A case saved before v1.5 has no log, so its times are `null` and its patch list starts at the next call.
 
 **Redaction.** Each frame type has an allowlist of payload fields, so anything else a client puts on a frame is left out. Strings are then scrubbed of the configured secrets' values, Twilio SIDs and tokens, OpenAI, Anthropic and Google key shapes, JWTs and `Bearer` headers, and phone numbers written in E.164, spaced, dashed or as digit words. The session id and caller hash, which would open the case, are replaced by a `case-…` reference. Pattern matching cannot catch every way of saying a number, so read a file before publishing it.
+
+## 6. Keyboard Deck and Case Brief (v1.6)
+
+- **Router (`web/src/shortcuts.ts`).** `routeShortcut` is a pure function from a key press and the console state to one action: patch (with the same `patchDigits` sequence as a jack click), cut in, mute, keycard or dismiss. It returns nothing when the target is a text field, select, button or `role="button"`, when Ctrl, ⌘ or Alt is held, on key repeat, and while a modal sheet is up. `Escape` is the exception, since it only closes things. Outside modal sheets, a pointer click releases focus from the button it hit, so the next key is not swallowed. Keyboard focus is left where it is.
+- **Mute.** Keypad tones, relay cues and hardware foley play through one Web Audio gain node. Muting closes it, so cue timing, and with it barge-in offsets, does not change.
+- **Case brief (`web/src/caseBrief.ts`).** Built in the browser from the same `buildDossier` result as the A4 dossier. A digit stays `SEALED` until proven, and a sealed digit is also struck from its exhibit's description. Each value is first normalized (NFKC) and stripped of invisible characters, so a number or token cannot hide from the patterns. It is then scrubbed of phone numbers and credential shapes and escaped, so no HTML, emphasis, link, table cell, block marker or autolink survives. The file name and body carry the wire log's `case-…` reference, derived by the same SHA-256, never the session id. Where the browser has no `SubtleCrypto` (plain HTTP from another host) the reference reads `case-unfiled`.
+
+## 7. Verification
+
+v1.6.0 has 238 automated tests: 109 pytest (`.venv/bin/pytest -q`) and 129 Vitest (`cd web && npm test`).

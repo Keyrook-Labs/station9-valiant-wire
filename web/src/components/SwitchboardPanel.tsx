@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Mic, Phone, PhoneOff } from 'lucide-react';
+import { Mic, Phone, PhoneOff, VolumeX } from 'lucide-react';
 import { DTMF_KEYS } from '../audio';
 import { safeProofs } from '../provenance';
 import type { DtmfKey, Extension } from '../types';
@@ -151,6 +151,7 @@ function PatchBay({ active, live, onPatch }: { active: Extension; live: boolean;
           className={`jack-plate${active === item.id ? ' patched' : ''}`}
           aria-pressed={active === item.id}
           aria-label={`Patch to extension ${item.id}, ${item.name}`}
+          aria-keyshortcuts={item.id}
           onClick={() => onPatch(item.id)}
         >
           <i className={`jewel${active === item.id && live ? ' lit' : ''}`} />
@@ -244,7 +245,6 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
   onPick?: (clue: string) => void;
 }) {
   const [draft, setDraft] = useState('');
-  const timers = useRef<number[]>([]);
   const { snapshot, phase, transport, language } = station;
   const state = snapshot?.state;
   const extension = state?.activeExtension ?? '0';
@@ -256,14 +256,6 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
   const solved = state?.caseSolved === true;
   const proofs = safeProofs(snapshot);
   const vaultReady = solved || (proofs.length === 4 && proofs.every((p) => p.digit !== null));
-
-  useEffect(() => () => timers.current.forEach((timer) => clearTimeout(timer)), []);
-
-  /** Sends DTMF digits spaced like a hand on the keypad. */
-  const dialSequence = (digits: DtmfKey[]) => {
-    timers.current.forEach((timer) => clearTimeout(timer));
-    timers.current = digits.map((digit, index) => window.setTimeout(() => station.dial(digit), index * 240));
-  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -288,6 +280,12 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
             )}
           </>
         )}
+        {station.muted && (
+          <button type="button" className="key-button muted-key" onClick={station.toggleMute}
+            aria-label="Sound muted. Restore it" title="Console sounds are muted. Click or press M to restore them.">
+            <VolumeX size={15} />
+          </button>
+        )}
         <button
           type="button"
           className={`key-button talk${station.listening ? ' active' : ''}`}
@@ -310,8 +308,9 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
             disabled={!station.canInterrupt}
             onClick={station.interrupt}
             aria-label="Cut in: interrupt the speaker"
-            title={station.speaking ? 'Cuts the reply at the last word you heard'
-              : station.canInterrupt ? 'Cuts the last reply at its midpoint' : 'Ready once someone speaks'}
+            aria-keyshortcuts="I"
+            title={station.speaking ? 'Cuts the reply at the last word you heard (key I)'
+              : station.canInterrupt ? 'Cuts the last reply at its midpoint (key I)' : 'Ready once someone speaks'}
           >
             <i className="cut-led" aria-hidden="true" />
             CUT IN
@@ -356,10 +355,10 @@ export function SwitchboardPanel({ station, selected = null, onPick }: {
           />
           <button type="submit" className="key-button" disabled={!canTalk || !draft.trim()}>Send</button>
         </form>
-        <FieldNotes extension={extension} canTalk={canTalk} inCall={inCall} vaultReady={vaultReady} onSay={station.say} onDial={dialSequence} />
+        <FieldNotes extension={extension} canTalk={canTalk} inCall={inCall} vaultReady={vaultReady} onSay={station.say} onDial={station.dialSequence} />
       </section>
 
-      <PatchBay active={extension} live={inCall} onPatch={(id) => dialSequence(patchDigits(extension, id))} />
+      <PatchBay active={extension} live={inCall} onPatch={(id) => station.dialSequence(patchDigits(extension, id))} />
 
       <LockProofs proofs={proofs} selected={selected} onPick={onPick} />
 

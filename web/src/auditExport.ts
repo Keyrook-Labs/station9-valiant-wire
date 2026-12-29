@@ -11,8 +11,8 @@ export function auditFileName(audit: Pick<AuditLog, 'case' | 'generatedAt'>): st
 }
 
 /** Hands `text` to the browser as a download. */
-export function downloadJson(name: string, text: string, doc: Document = document): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+export function downloadFile(name: string, text: string, type: string, doc: Document = document): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const link = doc.createElement('a');
   link.href = url;
   link.download = name;
@@ -21,6 +21,10 @@ export function downloadJson(name: string, text: string, doc: Document = documen
   link.remove();
   // Revoking in the same task can cancel the download in some browsers.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadJson(name: string, text: string, doc: Document = document): void {
+  downloadFile(name, text, 'application/json', doc);
 }
 
 /** Fetches the audit for a case and downloads it. Resolves to the file name. */

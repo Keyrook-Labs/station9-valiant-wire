@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { exportCaseBrief } from '../caseBrief';
 import { DOSSIER_REFERENCE, buildDossier, dossierText, type Dossier } from '../dossier';
 import type { Snapshot } from '../types';
 
@@ -83,14 +84,19 @@ export function DossierPaper({ dossier }: { dossier: Dossier }) {
 }
 
 export function CaseDossier({ snapshot, onClose }: { snapshot: Snapshot | null; onClose: () => void }) {
-  const [copied, setCopied] = useState<boolean | null>(null);
+  const [status, setStatus] = useState('');
   const dossier = buildDossier(snapshot, Date.now());
 
   useEffect(() => {
-    if (copied === null) return;
-    const timer = setTimeout(() => setCopied(null), 3000);
+    if (!status) return;
+    const timer = setTimeout(() => setStatus(''), 4000);
     return () => clearTimeout(timer);
-  }, [copied]);
+  }, [status]);
+
+  const exportBrief = (current: Snapshot) => exportCaseBrief(current).then(
+    (name) => setStatus(`Saved ${name}`),
+    (error: Error) => setStatus(`Export failed. ${error.message}`),
+  );
 
   return (
     <div className="overlay dossier-overlay" onClick={(event) => event.target === event.currentTarget && onClose()}>
@@ -98,13 +104,17 @@ export function CaseDossier({ snapshot, onClose }: { snapshot: Snapshot | null; 
         <div className="dossier-toolbar">
           <span className="engraved">CASE DOSSIER</span>
           <button type="button" className="key-button primary" onClick={() => window.print()}>Print A4 Dossier</button>
+          <button type="button" className="key-button" disabled={!snapshot}
+            title="The report as Markdown: only what the case has earned, with phone numbers and credentials masked"
+            onClick={() => snapshot && void exportBrief(snapshot)}>
+            Export Case Brief (.md)
+          </button>
           <button type="button" className="key-button"
-            onClick={() => void copyText(dossierText(buildDossier(snapshot, Date.now()))).then(setCopied)}>
+            onClick={() => void copyText(dossierText(buildDossier(snapshot, Date.now())))
+              .then((copied) => setStatus(copied ? 'Report copied to clipboard' : 'Copy was refused by the browser'))}>
             Copy Case Report
           </button>
-          <span className="dossier-status mono" role="status">
-            {copied === null ? '' : copied ? 'Report copied to clipboard' : 'Copy was refused by the browser'}
-          </span>
+          <span className="dossier-status mono" role="status">{status}</span>
           <button type="button" className="icon" onClick={onClose} aria-label="Close" autoFocus><X size={18} /></button>
         </div>
         <div className="dossier-scroll">

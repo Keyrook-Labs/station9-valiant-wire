@@ -54,9 +54,10 @@ def client():
         yield test_client
 
 
-def setup_frame(sid="CA-fixture", session="investigator", number=PHONE, **params):
+def setup_frame(sid="SIM-fixture", session="investigator", number=PHONE, **params):
+    """The browser simulator's setup frame by default: SIM- ids only. Twilio tests pass their own CallSid."""
     if session:
-        params["sessionId"] = session
+        params["sessionId"] = f"SIM-{session}"
     return {"type": "setup", "callSid": sid, "from": number, "to": OTHER,
             "customParameters": params}
 
@@ -111,7 +112,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="1.5.0")
+                                   activeCalls=0, version="1.6.0")
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -246,7 +247,7 @@ def test_returning_phone_caller_persists_across_app_instances():
     for number in (1, 2):
         with TestClient(api.create_app()) as client:
             with client.websocket_connect("/ws/relay") as socket:
-                heard, _ = open_call(socket, sid=f"CA-fixture-{number}", session=None)
+                heard, _ = open_call(socket, sid=f"SIM-fixture-{number}", session=None)
                 if number == 1:
                     prompt(socket, "radar")
                     speech(socket)
@@ -988,7 +989,7 @@ def test_audit_schema_for_a_solved_case(client):
     assert list(report) == ["schema", "generatedAt", "service", "case", "redaction", "wire", "frames",
                             "clueProgression", "contradiction", "channelPatches"]
     assert report["schema"] == "station9.audit/v1"
-    assert report["service"] == {"title": story.TITLE, "version": "1.5.0"}
+    assert report["service"] == {"title": story.TITLE, "version": "1.6.0"}
     assert report["case"] == {
         "ref": report["case"]["ref"], "solved": True, "active": False, "calls": 1, "activeExtension": "3",
         "language": "en-US", "trust": 50, "suspicion": 20, "interruptions": 1}
@@ -1111,11 +1112,12 @@ def test_audit_masks_phone_numbers_and_credentials(client, monkeypatch):
     assert caller not in text and "demo-beats" not in text
 
 
-def test_audit_masks_a_twilio_call_sid_and_keeps_simulator_ids(client):
-    sid = "CA" + "4" * 32
-    with client.websocket_connect("/ws/relay") as socket:
-        open_call(socket, sid=sid, session="demo-beats")
-    with client.websocket_connect("/ws/relay") as socket:
+def test_audit_masks_a_twilio_call_sid_and_keeps_simulator_ids(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    caller = client.app.state.db.identity("demo-beats", "simulator")
+    with client.websocket_connect("/ws/relay", headers=twilio_headers()) as socket:
+        open_call(socket, sid="CA" + "4" * 32, session=None, callerSession=caller)
+    with client.websocket_connect("/ws/sim", headers=LOCAL) as socket:
         open_call(socket, sid="SIM-mj3k-12345678", session="demo-beats")
     report = audit(client)
     assert [frame["payload"]["callSid"] for frame in report["frames"] if frame["type"] == "setup"] == [
@@ -1156,3 +1158,150 @@ def test_audit_testimony_matches_the_console():
     block = source.split("const TESTIMONY = [", 1)[1].split("] as const;", 1)[0]
     pattern = r"witness: '(\w+)', clue: '(\w+)', at: '([\d:]+)'"
     assert re.findall(pattern, block) == [(witness, clue, at) for witness, clue, at, _ in story.TESTIMONY]
+
+
+LOCAL = {"Origin": "http://localhost:5173"}
+CALL_SID = "CA" + "7" * 32
+
+
+def twilio_headers():
+    return {"X-Twilio-Signature": compute_twilio_signature(SECRET, "wss://switchboard.example/ws/relay", {})}
+
+
+def refused(client, frame, path="/ws/sim", headers=None):
+    """Sends one setup frame and returns the close code the server answers with."""
+    with client.websocket_connect(path, headers=headers or {}) as socket:
+        socket.send_json(frame)
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+    return closed.value.code
+
+
+def stored_rows(client):
+    with client.app.state.db.connect() as conn:
+        return {table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("callers", "transcripts", "protocol_events", "case_log")}
+
+
+@pytest.mark.parametrize("path", ["/ws/sim", "/ws/relay"])
+@pytest.mark.parametrize("claim", [
+    {"callSid": CALL_SID},
+    {"callSid": "CA-fixture"},
+    {"callSid": "sim-lowercase"},
+    {"callSid": "SIM-"},
+    {"callSid": "SIM-has space"},
+    {"callSid": " SIM-padded"},
+    {"callSid": "SIM-" + "a" * 125},
+    {"callSid": 7},
+    {"callSid": False},
+    {"callSid": ["SIM-list"]},
+    {"callSid": "SIM-ok", "sessionId": "VX" + "1" * 32},
+    {"callSid": "SIM-ok", "customParameters": {"sessionId": CALL_SID}},
+    {"callSid": "SIM-ok", "customParameters": {"sessionId": "station9-1a2b3c4d"}},
+    {"callSid": "SIM-ok", "sessionId": CALL_SID, "customParameters": {"sessionId": "SIM-fine"}},
+    {"callSid": "SIM-ok", "customParameters": {"sessionId": "SIM-live"}},
+    {"callSid": "SIM-ok", "customParameters": {"sessionId": "SIM-" + "a" * 64}},
+    {"callSid": "SIM-ok", "customParameters": {"sessionId": "a" * 64}},
+], ids=lambda claim: json.dumps(claim)[:60])
+def test_simulator_setup_refuses_every_id_without_the_sim_prefix(client, path, claim):
+    assert refused(client, {"type": "setup"} | claim, path) == 1008
+    assert client.get("/api/health").json()["activeCalls"] == 0
+    assert stored_rows(client) == {"callers": 0, "transcripts": 0, "protocol_events": 0, "case_log": 0}
+
+
+@pytest.mark.parametrize("blank", [{}, {"callSid": ""}, {"callSid": None, "sessionId": "",
+                                                        "customParameters": {"sessionId": ""}}])
+def test_simulator_setup_without_ids_is_given_a_sim_one(client, blank):
+    calls = []
+    for _ in range(2):
+        with client.websocket_connect("/ws/sim") as socket:
+            socket.send_json({"type": "setup"} | blank)
+            speech(socket)
+            with client.app.state.db.connect() as conn:
+                row = conn.execute("SELECT payload_json FROM protocol_events WHERE frame_type='setup' "
+                                   "ORDER BY id DESC LIMIT 1").fetchone()
+            calls.append(json.loads(row[0])["callSid"])
+    assert all(re.fullmatch(r"SIM-[0-9a-f]{16}", sid) for sid in calls) and calls[0] != calls[1]
+    # With no case named either, the generated id names a fresh case that the console can read.
+    for sid in calls:
+        assert state(client, sid)["state"]["callCount"] == 1
+
+
+def test_sim_prefixed_alias_is_the_case_the_console_reads(client):
+    with client.websocket_connect("/ws/console/station9-1a2b3c4d") as console:
+        console.receive_json()
+        with client.websocket_connect("/ws/sim", headers=LOCAL) as socket:
+            open_call(socket, session="station9-1a2b3c4d")
+            live = expect_console(console, lambda msg: msg["type"] == "state")
+            assert live["snapshot"]["state"]["callCount"] == 1
+            prompt(socket, "radar")
+            speech(socket)
+    for name in ("station9-1a2b3c4d", "SIM-station9-1a2b3c4d"):
+        assert state(client, name)["state"]["unlockedClues"] == ["logbook_gap"]
+
+
+def test_simulator_socket_admits_only_allowed_origins_and_is_never_twilio(client, monkeypatch):
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+            "/ws/sim", headers={"Origin": "https://evil.example"}):
+        pass
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws/sim"):
+        pass
+    # A signature, even a matching one, does not turn the simulator socket into a Twilio one.
+    signed = LOCAL | {"X-Twilio-Signature": compute_twilio_signature(SECRET, "wss://switchboard.example/ws/sim", {})}
+    assert refused(client, setup_frame(sid=CALL_SID), headers=signed) == 1008
+    with client.websocket_connect("/ws/sim", headers=signed) as socket:
+        _, frames = open_call(socket)
+        assert frames[0]["source"] == "/audio/ring.wav"
+        setup = next(item for item in state(client)["protocolEvents"] if item["frame_type"] == "setup")
+        assert setup["payload"]["signatureVerified"] is False
+
+
+def test_simulator_cannot_hijack_a_live_twilio_call(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", SECRET)
+    victim = client.app.state.db.identity(PHONE)
+    with client.websocket_connect("/ws/relay", headers=twilio_headers()) as phone:
+        open_call(phone, sid=CALL_SID, session=None, callerSession=victim)
+        prompt(phone, "radar")
+        speech(phone)
+        before = state(client, victim)
+        rows = stored_rows(client)
+
+        for claim in (setup_frame(sid=CALL_SID, session=None), setup_frame(sid=CALL_SID),
+                      {"type": "setup", "callSid": "SIM-x", "customParameters": {"sessionId": victim}},
+                      {"type": "setup", "callSid": "SIM-x", "customParameters": {"sessionId": f"SIM-{victim}"}},
+                      {"type": "setup", "callSid": "SIM-x", "sessionId": CALL_SID}):
+            for path in ("/ws/sim", "/ws/relay"):
+                assert refused(client, claim, path, LOCAL) == 1008, (path, claim)
+        assert stored_rows(client) == rows
+        assert client.get("/api/health").json()["activeCalls"] == 1
+
+        # A well-formed simulator call that borrows the caller's number and session hash gets its own case.
+        with client.websocket_connect("/ws/sim", headers=LOCAL) as socket:
+            open_call(socket, sid="SIM-intruder", session=None, number=PHONE, callerSession=victim)
+            dial(socket, "1")
+            speech(socket)
+        after = state(client, victim)
+        assert after["state"] == before["state"] and after["transcripts"] == before["transcripts"]
+        assert after["protocolEvents"] == before["protocolEvents"] and after["active"] is True
+
+        prompt(phone, "the manifest")
+        assert "four-ton" in speech(phone)[0]
+        assert state(client, victim)["state"]["callCount"] == 1
+
+
+def test_case_brief_shares_the_wire_log_case_reference():
+    # web/src/shortcuts.test.ts holds the console to the same value.
+    assert audit_export.case_ref("a" * 64) == "case-49d5df266eef"
+
+
+def test_case_brief_cable_on_file_is_the_story_cable():
+    source = (api.ROOT / "web" / "src" / "caseBrief.ts").read_text(encoding="utf-8")
+    block = source.split("export const CABLE_ON_FILE", 1)[1].split("};", 1)[0]
+    cable = dict(re.findall(r"'(fr-FR|en-US)': '((?:[^'\\]|\\.)*)'", block))
+    archive = story.new_state() | {"activeExtension": "1"}
+    french = story.mock_respond("Lisez le câble.", archive).text
+    english = story.mock_respond("Read the cable, in English.", archive).text
+    assert cable["fr-FR"] in french
+    for fact in ("seventy-four", "Valiant", "Beacon Sector"):
+        assert fact in cable["en-US"] and fact in english

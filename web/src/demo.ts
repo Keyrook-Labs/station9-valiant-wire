@@ -77,7 +77,7 @@ function unlocked(snapshot: Snapshot | null, ...ids: string[]): boolean {
 }
 
 /**
- * Drives the case over the real /ws/relay simulator, sending the same frames a click would send.
+ * Drives the case over the real /ws/sim simulator, sending the same frames a click would send.
  * `autoplay` runs the full guided replay; `jump` winds a fresh case on to one beat and holds there.
  */
 export function useDemo(station: Station, autoplay: boolean, onArrive?: (beat: Beat) => void) {

@@ -39,7 +39,7 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 - **Press 2** for Viktor Lind, the harbor chief engineer, whose alibi breaks if you cut him off or confront him with the right timestamp.
 - **Press 3** for the tape vault. Combine two clues into a four-digit code and enter it on your keypad.
 
-Call back and the station remembers your clues and picks up where you left off. A companion web console shows the patch bay, a reel-to-reel tape deck that follows the live call, the intercept log, sea chart, evidence ledger and raw protocol frames. Four hardware cells prove the safe code digit by digit, and the Case Dossier files the whole inquiry as a typed 1987 incident report you can print. The Protocol Inspector exports the call as a redacted JSON wire log.
+Call back and the station remembers your clues and picks up where you left off. A companion web console shows the patch bay, a reel-to-reel tape deck that follows the live call, the intercept log, sea chart, evidence ledger and raw protocol frames. Four hardware cells prove the safe code digit by digit, and the Case Dossier files the whole inquiry as a typed 1987 incident report you can print or export as a Markdown brief. The Protocol Inspector exports the call as a redacted JSON wire log. At a keyboard, `0` to `3` patch the cord, `I` cuts in, `M` mutes and `?` shows the operator keycard.
 
 It is for people who like detective games and audio drama, and needs nothing but a phone.
 
@@ -51,6 +51,7 @@ It is for people who like detective games and audio drama, and needs nothing but
 - **DTMF:** extension routing and the vault PIN.
 - **Voice JavaScript SDK:** optional browser calling through a TwiML App.
 - **REST API:** optional outbound callback, disabled by default.
+- **Isolation:** the browser simulator speaks the same protocol on a separate socket, `/ws/sim`, and may only use `SIM-` ids.
 
 ## How we built it
 
@@ -77,7 +78,10 @@ Python and FastAPI for the webhook and both WebSockets, SQLite in WAL mode for c
 - **Case beat rail (v1.4).** Judges can jump to any of five milestones. Each jump replays real relay frames on a throwaway case and leaves the call open to take over.
 - **Wire log export (v1.5).** One button saves the call's ConversationRelay control frames, the order clues were unlocked, the contradiction proof and every channel patch as `station9.audit/v1` JSON, with phone numbers and Twilio and LLM credentials masked.
 - **Fits a phone (v1.5).** The console has no sideways scroll at 390px.
-- 153 automated tests (67 backend, 86 frontend) cover signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions, the guided replay script, evidence cross-links, inspector telemetry, digit provenance, the dossier, the beat jumps and the audit export's schema and redaction.
+- **Tactile keyboard deck (v1.6).** `0` to `3` patch the cord with the same keypad sequence as a jack click, `I` cuts in, `M` mutes and `?` opens a brass-and-card operator keycard. Keys are ignored in text fields, on focused buttons and with Ctrl, ⌘ or Alt.
+- **Admiralty case brief (v1.6).** One click saves the dossier as Markdown: exhibits, D1 to D4, the French cable with its English, the 21:22 contradiction and the wire figures. Exported mid-case it shows `SEALED` digits and no spoilers, with phone numbers and token shapes masked.
+- **Simulator isolation (v1.6).** A browser can never present a real CallSid: unsigned connections are limited to `SIM-` ids and closed with `1008` otherwise.
+- 238 automated tests (109 backend, 129 frontend) cover keyboard routing, the case brief's spoiler, redaction and Markdown rules, simulator isolation, signatures, rollback, language frames, DTMF, persistence, outbound limits, the live-call deck, chart label collisions, the guided replay script, evidence cross-links, inspector telemetry, digit provenance, the dossier, the beat jumps and the audit export's schema and redaction.
 
 ## What we learned
 
@@ -128,14 +132,14 @@ More cases on the same switchboard, shorter spoken lines, shared state for runni
 >
 > **2. Browser, through Twilio (Voice JS SDK).** `<Delete this block if not configured.>` Open `https://<host>/`, press **Via Twilio**, allow the microphone, and use the on-screen keypad. The console does not follow this call without an operator key, and each browser call starts a new case.
 >
-> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session in under 30 seconds: French switch, a CUT IN rollback on Viktor, and the vault code. Click anywhere to hear the switchboard sounds. Then click any clue, chart pin or lock proof digit to jump to the line that revealed it, the CONTRADICTION stamp to compare the two timestamps, **Case Dossier** for the printable report, and **Protocol Inspector → Export Wire Log (.json)** for the redacted evidence file.
+> **3. Guided replay (no phone, no typing).** Open `https://<host>/?demo=1`. The console plays the full case on a fresh session in under 30 seconds: French switch, a CUT IN rollback on Viktor, and the vault code. Click anywhere to hear the switchboard sounds. Press `?` for the keyboard shortcuts. Then click any clue, chart pin or lock proof digit to jump to the line that revealed it, the CONTRADICTION stamp to compare the two timestamps, **Case Dossier** for the printable report and its **Export Case Brief (.md)**, and **Protocol Inspector → Export Wire Log (.json)** for the redacted evidence file.
 > To see one moment only, press a key on the case beat rail under the intercept head (Standby, Harbour Check, Lighthouse Signal, Contradiction Caught, Vault Opened).
 >
 > **4. Browser simulator (no phone).** Open `https://<host>/`, press **Pick Up**, then type, use **Hold to Talk** (where the browser supports speech recognition), or click the **Field notes** lines. **CUT IN** interrupts a character. **Protocol Inspector** shows every frame. This path does not use Twilio.
 
 **Security and anti-fraud notes** (paste):
 
-> - `X-Twilio-Signature` (HMAC-SHA1) is verified on the voice webhook and on Twilio's WebSocket handshake, with enforcement on in the deployment. The browser simulator is admitted separately by origin check.
+> - `X-Twilio-Signature` (HMAC-SHA1) is verified on the voice webhook and on Twilio's WebSocket handshake, with enforcement on in the deployment. The browser simulator has its own socket (`/ws/sim`), admitted by origin check. A connection without a verified signature may only send `SIM-` ids, so it cannot present a real CallSid or attach to a phone caller's case.
 > - Phone numbers are stored only as salted SHA-256 hashes and redacted from stored transcripts and protocol logs. Speech is processed by Twilio and, if a model is configured, the LLM provider.
 > - Outbound calling is disabled by default. When enabled it requires a secret key, strict E.164 input, and SQLite-backed per-IP, per-destination and global hourly limits.
 > - The operator view of live calls requires a separate console key.

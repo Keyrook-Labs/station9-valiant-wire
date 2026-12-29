@@ -4,17 +4,20 @@ import { CaseDossier } from './components/CaseDossier';
 import { EvidenceBoard } from './components/EvidenceBoard';
 import { InterceptTranscript, type Recall } from './components/InterceptTranscript';
 import { NauticalChart } from './components/NauticalChart';
+import { KEYCARD_ID, OperatorKeycard } from './components/OperatorKeycard';
 import { OutboundModal, ProtocolDrawer } from './components/ProtocolDrawer';
 import { SwitchboardPanel } from './components/SwitchboardPanel';
 import { beatsReached, isDemo, useDemo, type Beat, type BeatId } from './demo';
 import { NO_INVESTIGATION, investigate } from './investigation';
 import { recallTurn } from './provenance';
+import { releaseAfterClick, routeShortcut } from './shortcuts';
 import { useStation, type Station } from './useStation';
 
 const DEMO = isDemo(location.search);
 
-function Header({ station, rehearsal, onInspect, onOutbound, inspecting }: {
+function Header({ station, rehearsal, onInspect, onOutbound, inspecting, keycard, onKeycard }: {
   station: Station; rehearsal: boolean; onInspect: () => void; onOutbound: () => void; inspecting: boolean;
+  keycard: boolean; onKeycard: () => void;
 }) {
   const { health, phase, online, snapshot } = station;
   const [confirming, setConfirming] = useState(false);
@@ -67,6 +70,12 @@ function Header({ station, rehearsal, onInspect, onOutbound, inspecting }: {
           {confirming ? 'Erase case?' : 'Reset Case'}
         </button>
       </nav>
+      {/* Outside the nav so a phone can seat it on the title row. */}
+      <button type="button" className="keycap" onClick={onKeycard} aria-label="Operator keycard"
+        aria-expanded={keycard} aria-controls={keycard ? KEYCARD_ID : undefined} aria-keyshortcuts="?"
+        title="Operator keycard: keyboard shortcuts (press ?)">
+        ?
+      </button>
     </header>
   );
 }
@@ -74,6 +83,7 @@ function Header({ station, rehearsal, onInspect, onOutbound, inspecting }: {
 export default function App() {
   const station = useStation({ demo: DEMO });
   const [panel, setPanel] = useState<'none' | 'protocol' | 'outbound' | 'dossier'>('none');
+  const [keycard, setKeycard] = useState(false);
   const [investigation, dispatch] = useReducer(investigate, NO_INVESTIGATION);
   // True once the console is showing a throwaway case, whether from ?demo=1 or a beat jump.
   const [rehearsal, setRehearsal] = useState(DEMO);
@@ -81,7 +91,7 @@ export default function App() {
     if (beat.focus) dispatch({ type: 'focus', clue: beat.focus, compare: beat.compare });
   }, []);
   const demo = useDemo(station, DEMO, land);
-  const { dial, snapshot } = station;
+  const { snapshot } = station;
   const jump = (beat: BeatId) => {
     setRehearsal(true);
     dispatch({ type: 'close' });
@@ -103,26 +113,47 @@ export default function App() {
     dispatch(snapshot ? { type: 'sync', state: snapshot.state } : { type: 'close' });
   }, [snapshot]);
 
+  const openSheet = (sheet: 'protocol' | 'outbound' | 'dossier') => {
+    setKeycard(false);
+    setPanel(sheet);
+  };
+
+  // Re-bound each render, so a key press always acts on the console as it is now.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') return panel === 'none' ? dispatch({ type: 'close' }) : setPanel('none');
-      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || panel !== 'none') return;
-      const target = event.target as HTMLElement;
-      if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (/^[0-3]$/.test(event.key)) dial(event.key as '0' | '1' | '2' | '3');
+      const shortcut = routeShortcut(event, {
+        inCall: station.phase !== 'idle',
+        extension: snapshot?.state.activeExtension ?? '0',
+        canCutIn: station.canInterrupt,
+        modal: panel !== 'none',
+      });
+      if (!shortcut) return;
+      if (shortcut.type === 'dismiss') {
+        if (panel !== 'none') setPanel('none');
+        else if (keycard) setKeycard(false);
+        else dispatch({ type: 'close' });
+        return;
+      }
+      event.preventDefault();
+      if (shortcut.type === 'patch') station.dialSequence(shortcut.digits);
+      else if (shortcut.type === 'cutIn') station.interrupt();
+      else if (shortcut.type === 'toggleMute') station.toggleMute();
+      else setKeycard((shown) => !shown);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dial, panel]);
+  });
 
   return (
-    <div className={`app${panel === 'dossier' ? ' printing-dossier' : ''}`}>
+    <div className={`app${panel === 'dossier' ? ' printing-dossier' : ''}`} onClick={releaseAfterClick}>
       <Header
         station={station}
         rehearsal={rehearsal}
         inspecting={panel === 'protocol'}
-        onInspect={() => setPanel('protocol')}
-        onOutbound={() => setPanel('outbound')}
+        onInspect={() => openSheet('protocol')}
+        onOutbound={() => openSheet('outbound')}
+        keycard={keycard}
+        onKeycard={() => setKeycard((shown) => !shown)}
       />
       {station.notice && (
         <div className="notice" role="alert">
@@ -162,7 +193,7 @@ export default function App() {
               onPick={pick}
               conflictOpen={investigation.conflictOpen}
               onToggleConflict={() => dispatch({ type: 'toggleConflict' })}
-              onDossier={() => setPanel('dossier')}
+              onDossier={() => openSheet('dossier')}
             />
           </div>
         </div>
@@ -170,6 +201,7 @@ export default function App() {
       {panel === 'protocol' && <ProtocolDrawer station={station} onClose={() => setPanel('none')} />}
       {panel === 'outbound' && <OutboundModal station={station} onClose={() => setPanel('none')} />}
       {panel === 'dossier' && <CaseDossier snapshot={snapshot} onClose={() => setPanel('none')} />}
+      {keycard && <OperatorKeycard muted={station.muted} onClose={() => setKeycard(false)} />}
     </div>
   );
 }

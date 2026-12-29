@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CHARS_PER_SECOND, CuePlayer, Speaker, armFoley, playDtmf, playFoley, spokenPrefix, type FoleyKind,
+  CHARS_PER_SECOND, CuePlayer, Speaker, armFoley, playDtmf, playFoley, setFoleyMuted, spokenPrefix, type FoleyKind,
 } from './audio';
 import {
   ConsoleLiveClient, RelayClient, TokenAssembler, api, connectSoftphone, getSessionId, type Softphone,
@@ -148,6 +148,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   const [notice, setNotice] = useState('');
   const [operator, setOperator] = useState<'off' | 'connecting' | 'on'>('off');
   const [voicePreview, setVoicePreview] = useState(false);
+  const [muted, setMuted] = useState(false);
 
   const relay = useRef<RelayClient | null>(null);
   const phone = useRef<Softphone | null>(null);
@@ -169,6 +170,8 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   const remoteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [remote, setRemote] = useState<ReturnType<typeof remoteMode>>('idle');
   const [take, setTake] = useState(0);
+  /** Keypad presses still queued by a jack, a field note or a patch key. */
+  const queued = useRef<number[]>([]);
 
   /** Re-reads the remote deck and wakes up again when its current phase lapses. */
   const refreshRemote = useCallback(function refresh() {
@@ -218,8 +221,11 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     cues.current.stop();
   }, []);
 
+  const unqueue = useCallback(() => queued.current.forEach((timer) => clearTimeout(timer)), []);
+
   const endCall = useCallback(() => {
     dialing.current += 1;
+    unqueue();
     relay.current?.close();
     relay.current = null;
     phone.current?.hangUp();
@@ -233,7 +239,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     setCanCutLast(false);
     setListening(false);
     setPhase('idle');
-  }, [silence]);
+  }, [silence, unqueue]);
 
   useEffect(() => {
     subscribe(sessionId);
@@ -443,6 +449,12 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     relay.current.send({ type: 'dtmf', digit });
   };
 
+  /** Sends DTMF digits spaced like a hand on the keypad. A new sequence replaces one still in progress. */
+  const dialSequence = (digits: DtmfKey[]) => {
+    unqueue();
+    queued.current = digits.map((digit, index) => window.setTimeout(() => dial(digit), index * 240));
+  };
+
   const startListening = () => {
     const Recognizer = recognitionClass();
     if (!Recognizer || !relay.current || listening) return;
@@ -531,9 +543,16 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     });
   };
 
+  const toggleMute = () => {
+    setMuted((current) => {
+      setFoleyMuted(!current);
+      return !current;
+    });
+  };
+
   return {
     sessionId, health, snapshot, events, online, phase, transport, live, speaking, listening, notice, operator,
-    voicePreview, toggleVoicePreview,
+    voicePreview, toggleVoicePreview, muted, toggleMute,
     language: phase === 'idle' ? snapshot?.state.currentLanguage ?? language : language,
     canInterrupt: transport === 'simulator' && phase !== 'idle' && (speaking || canCutLast),
     micSupported: recognitionClass() !== null,
@@ -543,7 +562,8 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     /** Stops local playback without sending an interrupt, so nothing is rolled back. */
     hush: silence,
     linesHeard,
-    pickUp, endCall, say, sayOn, dial, interrupt, cutAt, startListening, stopListening, reset, newCase, callOut,
+    pickUp, endCall, say, sayOn, dial, dialSequence, interrupt, cutAt, startListening, stopListening, reset, newCase,
+    callOut,
     followLiveCalls, dismissNotice: () => setNotice(''),
   };
 }

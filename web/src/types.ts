@@ -189,7 +189,7 @@ export interface AuditLog {
   })[];
 }
 
-/** Frames the server sends on /ws/relay */
+/** Frames the server sends on /ws/sim, in the /ws/relay protocol */
 export type RelayServerFrame =
   | { type: 'text'; token: string; last: boolean }
   | { type: 'play'; source: string; loop: number | boolean; interruptible: boolean }
@@ -202,7 +202,7 @@ export type RelayServerFrame =
     }
   | { type: 'end'; handoffData?: string };
 
-/** Frames the browser sends on /ws/relay */
+/** Frames the browser sends on /ws/sim */
 export type RelayClientFrame =
   | { type: 'setup'; callSid: string; customParameters: { sessionId: string } }
   | { type: 'prompt'; voicePrompt: string; lang: Language; last: true }

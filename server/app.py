@@ -34,7 +34,7 @@ from .twilio_security import (
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 LOCAL_ORIGIN = r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?"
 MAX_FORM = 32_768
 
@@ -182,6 +182,16 @@ def create_app() -> FastAPI:
             media_base = urlunsplit(("https", base.netloc, base.path.rstrip("/"), "", ""))
         session = RelaySession(socket, app.state.db, app.state.hub, app.state.http,
                                twilio=verified, media_base=media_base if verified else "")
+        await session.run()
+
+    @app.websocket("/ws/sim")
+    async def simulator(socket: WebSocket):
+        """The browser simulator. It is never treated as Twilio, so every id it sends must be SIM-."""
+        origin = socket.headers.get("origin")
+        if (origin or signature_enforced()) and not origin_allowed(origin):
+            await socket.close(code=1008)
+            return
+        session = RelaySession(socket, app.state.db, app.state.hub, app.state.http, twilio=False, media_base="")
         await session.run()
 
     def session_hash(session_id: str) -> str:

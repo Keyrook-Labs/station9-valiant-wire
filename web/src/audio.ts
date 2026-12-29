@@ -11,12 +11,23 @@ export const DTMF_KEYS: DtmfKey[] = ['1', '2', '3', '4', '5', '6', '7', '8', '9'
 export const DTMF_MS = 110;
 
 let context: AudioContext | null = null;
+let bus: GainNode | null = null;
 
 function audioContext(): AudioContext | null {
   if (typeof AudioContext === 'undefined') return null;
   context ??= new AudioContext();
   if (context.state === 'suspended') void context.resume();
   return context;
+}
+
+/** Keypad tones, relay cues and hardware foley all leave through this, so muting it silences them mid-sound. */
+function output(ctx: AudioContext): AudioNode {
+  if (!bus) {
+    bus = ctx.createGain();
+    bus.connect(ctx.destination);
+  }
+  bus.gain.value = foley.muted ? 0 : 1;
+  return bus;
 }
 
 export function playDtmf(key: DtmfKey): void {
@@ -29,7 +40,7 @@ export function playDtmf(key: DtmfKey): void {
   gain.gain.linearRampToValueAtTime(0.12, start + 0.005);
   gain.gain.setValueAtTime(0.12, end - 0.008);
   gain.gain.linearRampToValueAtTime(0, end);
-  gain.connect(ctx.destination);
+  gain.connect(output(ctx));
   for (const frequency of DTMF_FREQUENCIES[key]) {
     const oscillator = ctx.createOscillator();
     oscillator.frequency.value = frequency;
@@ -59,8 +70,10 @@ export function armFoley(): void {
   foley.armed = true;
 }
 
+/** The mute key. It covers every sound the console makes itself; OS Voice has its own switch. */
 export function setFoleyMuted(muted: boolean): void {
   foley.muted = muted;
+  if (bus) bus.gain.value = muted ? 0 : 1;
 }
 
 export function foleyReady(): boolean {
@@ -70,7 +83,7 @@ export function foleyReady(): boolean {
 /** Resets the gate; for tests. */
 export function resetFoley(): void {
   foley.armed = false;
-  foley.muted = false;
+  setFoleyMuted(false);
 }
 
 function noiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -124,7 +137,7 @@ export function playFoley(kind: FoleyKind, count = 1): boolean {
   const tone = ctx.createBiquadFilter();
   tone.type = 'lowpass';
   tone.frequency.value = 7000;
-  out.connect(tone).connect(ctx.destination);
+  out.connect(tone).connect(output(ctx));
   if (kind === 'jack') {
     // Tip scrapes the sleeve, then the plug seats against the brass bushing.
     burst(ctx, out, at, 4200, 1.2, 0.08, 0.012);
@@ -190,7 +203,7 @@ export class CuePlayer {
     await new Promise<void>((resolve) => {
       const node = ctx.createBufferSource();
       node.buffer = decoded;
-      node.connect(ctx.destination);
+      node.connect(output(ctx));
       const timeout = setTimeout(resolve, decoded.duration * 1000 + 300);
       node.onended = () => {
         clearTimeout(timeout);

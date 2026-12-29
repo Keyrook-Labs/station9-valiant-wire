@@ -162,7 +162,7 @@ In the app:
 
 Known exposure on a public host:
 
-- `/ws/relay` admits the browser simulator by its `Origin` header. A script can fake that header and consume your LLM quota. **Set a hard spending limit at your LLM provider**, or run `LLM_PROVIDER=mock`.
+- `/ws/sim` (and `/ws/relay`, for an unsigned connection) admits the browser simulator by its `Origin` header. Such a session may only use `SIM-` ids, so it cannot reach a phone caller's case, but a script can fake the header and consume your LLM quota. **Set a hard spending limit at your LLM provider**, or run `LLM_PROVIDER=mock`.
 - `/api/twilio/token` is unauthenticated. Leave the four Voice SDK variables unset if you do not need browser calls.
 
 ## 8. Run a live PSTN test
@@ -199,6 +199,6 @@ Check **Monitor → Logs → Errors** in Twilio and `fly logs` (or Render **Logs
 | "An application error has occurred" | Webhook URL and `POST`; `/api/health` reachable |
 | `403` on `/twiml/voice` | `TWILIO_AUTH_TOKEN` and `PUBLIC_BASE_URL` match this account and URL |
 | "ConversationRelay verb is not available" | Account is still on trial (step 1) |
-| Call drops right after connecting | AI/ML addendum accepted; WebSocket signature; app logs |
+| Call drops right after connecting | AI/ML addendum accepted; `TWILIO_AUTH_TOKEN` set (an unsigned call is taken for the simulator and refused with `1008`); WebSocket signature; app logs |
 | Voice or language error | Open the error in Twilio and compare the voice names in `server/story.py` with Twilio's [voice list](https://www.twilio.com/docs/voice/conversationrelay/voice-configuration) |
 | Console never follows the call | Console key; exactly one instance running |

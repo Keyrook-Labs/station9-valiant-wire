@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import secrets
 from collections import defaultdict
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ from .twilio_security import is_e164
 LOG = logging.getLogger(__name__)
 SESSION_ID = re.compile(r"[A-Za-z0-9_+\-]{1,128}\Z")
 CALLER_HASH = re.compile(r"[a-f0-9]{64}\Z")
+SIM_PREFIX = "SIM-"
+SIM_ID = re.compile(r"SIM-[A-Za-z0-9_+\-]{1,124}\Z")
 MAX_FRAME_BYTES = 32_768
 MAX_PROMPT_CHARS = 4_000
 
@@ -54,7 +57,26 @@ class ConsoleLiveHub:
 def resolve_session(db: Database, session_id: str) -> str:
     if CALLER_HASH.fullmatch(session_id):
         return session_id
-    return db.identity(session_id, "simulator")
+    # `SIM-x` on the wire and `x` in the console are one simulator case. The hash test above must stay first:
+    # a prefixed hash is only ever a simulator alias, never the case that hash names.
+    return db.identity(session_id.removeprefix(SIM_PREFIX), "simulator")
+
+
+def simulator_ids(frame: dict, params: dict) -> tuple[str, str | None] | None:
+    """The call id and case alias a simulator's setup frame may claim, or None to refuse it.
+
+    A simulator is any connection without a verified Twilio signature. Every id it names must be empty or
+    start with SIM-, so it can never present a real CallSid or any other Twilio identifier.
+    """
+    claimed = [frame.get("callSid"), frame.get("sessionId"), params.get("sessionId")]
+    if any(value not in (None, "") and not (isinstance(value, str) and SIM_ID.fullmatch(value)) for value in claimed):
+        return None
+    call_sid, relay_session, case_alias = claimed
+    alias = case_alias or relay_session or None
+    bare = alias.removeprefix(SIM_PREFIX) if alias else ""
+    if bare == "live" or CALLER_HASH.fullmatch(bare):
+        return None
+    return call_sid or SIM_PREFIX + secrets.token_hex(8), alias
 
 
 def snapshot(db: Database, hub: ConsoleLiveHub, caller_hash: str) -> dict:
@@ -263,29 +285,29 @@ class RelaySession:
         self.start_generation(self.speak(story.greeting(extension)))
 
     async def setup(self, frame: dict) -> bool:
-        call_sid = frame.get("callSid")
-        if not isinstance(call_sid, str) or not SESSION_ID.fullmatch(call_sid):
-            return False
         params = frame.get("customParameters")
         params = params if isinstance(params, dict) else {}
         number = frame.get("from")
         number = number if isinstance(number, str) and is_e164(number) else None
         if self.twilio:
+            call_sid = frame.get("callSid")
+            if not isinstance(call_sid, str) or not SESSION_ID.fullmatch(call_sid):
+                return False
             supplied = params.get("callerSession")
             caller_hash = (supplied if isinstance(supplied, str) and CALLER_HASH.fullmatch(supplied)
                            else self.db.identity(number, "phone") if number
                            else self.db.identity(call_sid, "twilio-call"))
         else:
-            alias = params.get("sessionId", frame.get("sessionId"))
-            if alias is not None and (not isinstance(alias, str) or not SESSION_ID.fullmatch(alias)
-                                      or CALLER_HASH.fullmatch(alias) or alias == "live"):
+            claimed = simulator_ids(frame, params)
+            if claimed is None:
                 return False
+            call_sid, alias = claimed
             if alias:
                 caller_hash = resolve_session(self.db, alias)
             elif number:
                 caller_hash = self.db.identity(number, "simulator-phone")
             else:
-                caller_hash = self.db.identity(call_sid, "simulator")
+                caller_hash = resolve_session(self.db, call_sid)
         if caller_hash in self.hub.active:
             return False
         self.call_sid = call_sid
