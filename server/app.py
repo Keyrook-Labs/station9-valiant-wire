@@ -38,7 +38,7 @@ from .twilio_security import (
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 EXPECTED_AUDIO_CUES = (
     "ring.wav", "patch_click.wav", "radio_static.wav", "vault_unlock.wav", "vault_denied.wav",
 )

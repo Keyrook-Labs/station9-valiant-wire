@@ -1,10 +1,26 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { exportWireLog } from '../auditExport';
 import {
   formatLatencyMs, relayTelemetry, voiceWaterfall, type RelayTelemetry, type Signature, type VoiceWaterfall,
 } from '../telemetry';
 import type { Station } from '../useStation';
+
+export interface Station9Preflight {
+  service: string;
+  version: string;
+  status: 'live-ready' | 'demo' | string;
+  live_ready: boolean;
+  checks: {
+    twilio_webhook_signature: { enforced: boolean; auth_token_configured: boolean; ready: boolean };
+    conversation_relay_wss: { path: string; https_base_configured: boolean; ready: boolean };
+    voice_sdk_browser_token: { path: string; configured: boolean; ready: boolean };
+    outbound_calling: { enabled: boolean; ready: boolean };
+    llm_provider: { provider: string; mode: string; ready: boolean };
+    sqlite_write: { journal_mode: string; writable: boolean; ready: boolean };
+    audio_cues: { present: number; expected: number; ready: boolean };
+  };
+}
 
 /** Frames drawn in the raw list. Telemetry reads every frame the console holds. */
 const FRAMES_SHOWN = 300;
@@ -136,14 +152,34 @@ function WireLogExport({ caseId }: { caseId: string | null }) {
   );
 }
 
-export function ProtocolDrawer({ station, onClose }: { station: Station; onClose: () => void }) {
+export function ProtocolDrawer({ station, onClose, initialPreflight = null }: {
+  station: Station; onClose: () => void; initialPreflight?: Station9Preflight | null;
+}) {
   const [hideTokens, setHideTokens] = useState(false);
   const [key, setKey] = useState('');
-  const { snapshot, events, health, watch = 'off', liveCalls = [] } = station;
+  const [preflight, setPreflight] = useState<Station9Preflight | null>(initialPreflight);
+  const [preflightBusy, setPreflightBusy] = useState(false);
+  const { snapshot, events, health, watch = 'off', liveCalls = [], partialPrompt = '' } = station;
   const shown = events.filter((event) => !(hideTokens && event.frame_type === 'text')).reverse();
   const turns = snapshot?.transcripts ?? [];
   const readings = relayTelemetry(events, turns, snapshot?.latency);
   const waterfall = voiceWaterfall(turns, snapshot?.latency);
+
+  const loadPreflight = useCallback(async () => {
+    setPreflightBusy(true);
+    try {
+      const res = await fetch('/api/preflight', { cache: 'no-store' });
+      if (res.ok) setPreflight((await res.json()) as Station9Preflight);
+    } catch {
+      /* offline or SSR test environment */
+    } finally {
+      setPreflightBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!initialPreflight) void loadPreflight();
+  }, [initialPreflight, loadPreflight]);
 
   const follow = (event: FormEvent) => {
     event.preventDefault();
@@ -158,6 +194,43 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
     <Sheet title="Protocol Inspector" className="drawer" onClose={onClose}
       badge={<HmacBadge signature={readings.signature} />}
       masthead={<Telemetry readings={readings} waterfall={waterfall} provider={health?.llmProvider ?? 'Unknown'} />}>
+      <section className="preflight-box" id="preflight-card" aria-label="Twilio live preflight readiness">
+        <div className="preflight-head">
+          <strong>Twilio Preflight (/api/preflight)</strong>
+          <div className="preflight-actions">
+            {preflight && (
+              <span className={`preflight-pill mono ${preflight.live_ready ? 'is-ready' : 'is-demo'}`}>
+                {preflight.live_ready ? 'LIVE READY' : 'DEMO MODE'}
+              </span>
+            )}
+            <button type="button" id="preflight-refresh" className="key-button" onClick={() => void loadPreflight()} disabled={preflightBusy}>
+              {preflightBusy ? 'Checking…' : 'Re-check'}
+            </button>
+          </div>
+        </div>
+        {preflight && (
+          <ul className="preflight-grid mono">
+            <li className={preflight.checks.twilio_webhook_signature.ready ? 'is-ok' : 'is-warn'}>
+              HMAC · {preflight.checks.twilio_webhook_signature.enforced ? 'enforced' : 'off (sim)'}
+            </li>
+            <li className={preflight.checks.conversation_relay_wss.ready ? 'is-ok' : 'is-warn'}>
+              WSS · {preflight.checks.conversation_relay_wss.path}
+            </li>
+            <li className={preflight.checks.sqlite_write.ready ? 'is-ok' : 'is-bad'}>
+              SQLite {preflight.checks.sqlite_write.journal_mode.toUpperCase()} · {preflight.checks.sqlite_write.writable ? 'ok' : 'err'}
+            </li>
+            <li className={preflight.checks.llm_provider.ready ? 'is-ok' : 'is-warn'}>
+              LLM · {preflight.checks.llm_provider.provider} ({preflight.checks.llm_provider.mode})
+            </li>
+            <li className={preflight.checks.voice_sdk_browser_token.ready ? 'is-ok' : 'is-warn'}>
+              Voice SDK · {preflight.checks.voice_sdk_browser_token.configured ? 'ready' : 'off'}
+            </li>
+            <li className={preflight.checks.audio_cues.ready ? 'is-ok' : 'is-bad'}>
+              Audio Cues · {preflight.checks.audio_cues.present}/{preflight.checks.audio_cues.expected} WAV
+            </li>
+          </ul>
+        )}
+      </section>
       <form className="operator" onSubmit={follow}>
         <label htmlFor="console-key">
           <strong>Watch Twilio calls</strong> · real phone calls only, never the browser simulator. Read-only, with
@@ -197,8 +270,23 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
         >
           Test Silence Nudge
         </button>
+        <button
+          type="button"
+          id="sim-partial-caption"
+          className="key-button"
+          disabled={station.transport !== 'simulator' || station.phase === 'idle'}
+          onClick={station.simulatePartialCaption}
+          title="Send an interim ConversationRelay speech frame (last: false) with synthetic phone & email to verify redaction"
+        >
+          Test Live Caption
+        </button>
         <WireLogExport caseId={snapshot?.sessionId ?? null} />
       </div>
+      {partialPrompt && (
+        <div className="drawer-partial mono" role="status" aria-label="Live redacted wire caption">
+          <strong>LIVE WIRE CAPTION:</strong> Caller on wire… &ldquo;{partialPrompt}&rdquo;
+        </div>
+      )}
       <ol className="frames">
         {shown.length === 0 && <li className="empty">No frames recorded.</li>}
         {shown.slice(0, FRAMES_SHOWN).map((event) => (

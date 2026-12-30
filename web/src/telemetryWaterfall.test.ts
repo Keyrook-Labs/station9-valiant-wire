@@ -33,12 +33,44 @@ describe('voice link waterfall telemetry', () => {
     expect(wf).toMatchObject({ ttftP50Ms: 19, ttftP95Ms: 21, turnP50Ms: 66, cutoverLastMs: 1.4, cutoverCount: 1 });
 
     const html = renderToStaticMarkup(createElement(ProtocolDrawer, {
-      station: { snapshot: snap, events: [], health: { llmProvider: 'mock', liveView: true }, watch: 'off' } as unknown as Station,
+      station: {
+        snapshot: snap,
+        events: [],
+        health: { llmProvider: 'mock', liveView: true },
+        watch: 'off',
+        transport: 'simulator',
+        phase: 'connected',
+        partialPrompt: 'Calling from [phone] / [email] — check Tape Four erasure at 21:22',
+      } as unknown as Station,
       onClose: () => undefined,
+      initialPreflight: {
+        service: 'station9-valiant-wire',
+        version: '2.2.0',
+        status: 'demo',
+        live_ready: false,
+        checks: {
+          twilio_webhook_signature: { enforced: false, auth_token_configured: false, ready: false },
+          conversation_relay_wss: { path: '/ws/relay', https_base_configured: false, ready: false },
+          voice_sdk_browser_token: { path: '/api/twilio/token', configured: false, ready: false },
+          outbound_calling: { enabled: false, ready: false },
+          llm_provider: { provider: 'mock', mode: 'mock', ready: false },
+          sqlite_write: { journal_mode: 'wal', writable: true, ready: true },
+          audio_cues: { present: 5, expected: 5, ready: true },
+        },
+      },
     }));
     expect(html).toContain('Voice link waterfall');
     expect(html).toContain('· 2 check-ins');
     expect(html).toContain('id="sim-silence-nudge"');
+    expect(html).toContain('id="sim-partial-caption"');
+    expect(html).toContain('Test Live Caption');
+    expect(html).toContain('id="preflight-card"');
+    expect(html).toContain('id="preflight-refresh"');
+    expect(html).toContain('DEMO MODE');
+    expect(html).toContain('SQLite WAL · ok');
+    expect(html).toContain('Audio Cues · 5/5 WAV');
+    expect(html).toContain('LIVE WIRE CAPTION:');
+    expect(html).toContain('[phone]');
     expect(html).toContain('p50 19 · p95 21');
     expect(html).toContain('66 ms');
     expect(html).toContain('cut 1.4 ms');

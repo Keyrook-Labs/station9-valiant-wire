@@ -7,7 +7,7 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
 [![Tests](https://img.shields.io/badge/Tests-319%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.1.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.2.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
@@ -48,6 +48,13 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 ### Watch a live phone call
 
 Open the console and press **Watch call** beside the number (or **Protocol Inspector → Watch Twilio calls → Watch**). No key is needed. The feed carries real phone calls only, never browser simulator or Voice SDK ones, read-only and masked: an opaque `live-…` id stands in for the caller, and CallSids and numbers are redacted. The first call to attach is pinned (**Pinned to Call 3F9A**), so another visitor's Guided Replay or call cannot take over your screen. **Switch** moves between live calls, **Unpin** returns to your own case, and **Copy link** gives a `?session=…` link to the pinned call. Set `PUBLIC_LIVE_VIEW=false` to turn keyless viewing off.
+
+### What's new in v2.2
+
+- **Live Twilio Preflight Card (`#preflight-card`) in Protocol Inspector.** Opening **Protocol Inspector** fetches `GET /api/preflight` directly with a 1-click **Re-check** button (`#preflight-refresh`), displaying `LIVE READY` / `DEMO MODE`, Twilio HMAC enforcement, `/ws/relay`, SQLite WAL write health, LLM provider mode, Voice SDK browser token status, and all `5/5 WAV` procedural cues — zero secrets exposed.
+- **1-Click `Test Live Caption` Redaction Drill (`#sim-partial-caption`).** Inside **Protocol Inspector**, send a real ConversationRelay interim speech frame (`{"type":"prompt","last":false}`) containing synthetic E.164 phone and email patterns without a microphone: the server scrubs both into `[phone]` and `[email]` before broadcasting to the live wire teletype status line and the inline `LIVE WIRE CAPTION` strip, while keeping interim text completely out of SQLite and evidence.
+
+![Station 9 v2.2.0 Protocol Inspector with live Twilio Preflight readiness card and 1-click Test Live Caption redaction drill showing scrubbed phone and email](docs/screenshot-preflight-caption-v220.png)
 
 ### What's new in v2.1
 

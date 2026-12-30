@@ -551,6 +551,11 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     relay.current?.send({ type: 'info', event: 'silence_timeout' });
   };
 
+  const simulatePartialCaption = () => {
+    if (!relay.current || transport !== 'simulator') return;
+    sendPrompt('Calling from +47 412 55 0198 / ops@valiant.example — check Tape Four erasure at 21:22', false);
+  };
+
   const startListening = () => {
     const Recognizer = recognitionClass();
     if (!Recognizer || !relay.current || listening) return;
@@ -713,7 +718,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     /** Stops local playback without sending an interrupt, so nothing is rolled back. */
     hush: silence,
     linesHeard,
-    pickUp, endCall, say, sayOn, dial, dialSequence, simulateGlitch, simulateSilenceNudge,
+    pickUp, endCall, say, sayOn, dial, dialSequence, simulateGlitch, simulateSilenceNudge, simulatePartialCaption,
     interrupt, cutAt, startListening, stopListening, reset, newCase,
     callOut,
     watchCalls, stopWatching, unpin, switchCall, dismissNotice: () => setNotice(''),

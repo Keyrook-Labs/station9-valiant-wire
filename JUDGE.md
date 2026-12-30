@@ -1,4 +1,4 @@
-# Judge Fast-Path — Station 9: Valiant Wire (`v2.1.0`)
+# Judge Fast-Path — Station 9: Valiant Wire (`v2.2.0`)
 
 **Track:** Twilio Voice AI Hackathon — Track 2: The Voice-First NPC  
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)  
@@ -21,7 +21,8 @@ Open **`http://127.0.0.1:8091/?demo=1`** (or click **Guided Replay** in the top 
    - Live raw ConversationRelay frames (`setup`, `prompt`, `interrupt`, `language`, `dtmf`, `text`, `play`) with HMAC signature verification badge.
    - **Export Wire Log (.json)** (`station9.audit/v1`, redacted, including the full `latency` breakdown, `errorRecoveries`, and `silenceReprompts`).
    - **Test Line Glitch:** Click **Test Line Glitch** inside the Protocol Inspector during a live simulated call to send an authentic Twilio `{"type":"error","code":64101}` frame and hear the active 1987 switchboard character (Maren / Dr. Moreau EN or FR / Viktor / Vault) deliver an in-character static recovery with anti-storm throttling.
-   - Click **Test Silence Nudge** between turns on a simulated call. The current extension checks in and the waterfall count advances. For the live teletype preview, hold **Hold to Talk** in a speech-recognition browser and speak.
+   - **Live Preflight & Live Caption Drill:** Inspect the **Twilio Preflight (`/api/preflight`)** panel (`#preflight-card` + **Re-check**) directly inside the drawer (`DEMO MODE` / `LIVE READY`, HMAC, `/ws/relay`, SQLite WAL, Voice SDK, `5/5 WAV`). Click **Test Live Caption** (`#sim-partial-caption`) during a simulated call to fire an interim ConversationRelay frame (`last: false`) with synthetic phone/email text and watch `[phone]` / `[email]` appear live in the redacted caption bar while staying out of SQLite.
+   - Click **Test Silence Nudge** between turns on a simulated call. The current extension checks in and the waterfall count advances.
 4. **Declassified Dossier & Spoiler-Safe Brief:** Click **Case Dossier** → **Print A4 Dossier** or **Export Case Brief (.md)**.
 5. **Jump Directly to Any Moment:** Click **Rebuttal**, **Cross-Exam**, or **Vault Opened** on the case beat rail to wind a fresh session straight to that beat and take over live.
 
