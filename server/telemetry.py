@@ -36,6 +36,7 @@ class VoiceLatencyTracker:
         self.ttft: deque[float] = deque(maxlen=maxlen)
         self.turn: deque[float] = deque(maxlen=maxlen)
         self.barge_in_cutover: deque[float] = deque(maxlen=maxlen)
+        self.error_recoveries: int = 0
 
     def record_ttft(self, ms: float) -> float:
         value = round(max(0.0, float(ms)), 1)
@@ -51,6 +52,10 @@ class VoiceLatencyTracker:
         value = round(max(0.0, float(ms)), 1)
         self.barge_in_cutover.append(value)
         return value
+
+    def record_error_recovery(self) -> int:
+        self.error_recoveries += 1
+        return self.error_recoveries
 
     def summary(self, *, fallback_ttft: list[float] | None = None) -> dict:
         """Returns the latency object carried on snapshots and audits.
@@ -70,4 +75,5 @@ class VoiceLatencyTracker:
             "ttft": ttft_stat,
             "turn": _metric_summary(self.turn),
             "bargeInCutover": _metric_summary(self.barge_in_cutover),
+            "errorRecoveries": self.error_recoveries,
         }

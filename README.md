@@ -6,8 +6,8 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-311%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v1.9.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-312%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.0.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
@@ -21,6 +21,8 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 | ![Viktor rebuts an accusation that cites only the 21:22 wipe and names the missing link; the panel reads Rebuttal, Cite 2 heard exhibits, and the black bar on the wire shows where the caller cut in](docs/screenshot-rebuttal.png) | ![Viktor admits he was never on Pier Two, gives the reel digits and releases the tape; the panel reads Cross-Examination Broken](docs/screenshot-crossexam.png) |
 
 ![Case Dossier: a typed 1987 Royal Navy and HM Coastguard incident report on manila paper, stamped DECLASSIFIED // STATION 9, with the verified 8-minute timeline contradiction, four digit proofs with their intercept quotes, the two exhibits that broke Viktor Lind with his admission, and ConversationRelay telemetry](docs/screenshot-dossier.png)
+
+![Station 9 Protocol Inspector after clicking Test Line Glitch: inbound Twilio ConversationRelay error frame 64101 redacted, Maren Solberg North Sea static recovery spoken, and waterfall showing 1 recovered](docs/screenshot-glitch-recovery.png)
 
 *The Case Dossier after the same replay.* All captures are 1280×800 from the mock-provider simulator (`LLM_PROVIDER=mock`), with no keys configured.
 
@@ -46,6 +48,10 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 ### Watch a live phone call
 
 Open the console and press **Watch call** beside the number (or **Protocol Inspector → Watch Twilio calls → Watch**). No key is needed. The feed carries real phone calls only, never browser simulator or Voice SDK ones, read-only and masked: an opaque `live-…` id stands in for the caller, and CallSids and numbers are redacted. The first call to attach is pinned (**Pinned to Call 3F9A**), so another visitor's Guided Replay or call cannot take over your screen. **Switch** moves between live calls, **Unpin** returns to your own case, and **Copy link** gives a `?session=…` link to the pinned call. Set `PUBLIC_LIVE_VIEW=false` to turn keyless viewing off.
+
+### What's new in v2.0
+
+- **Graceful North Sea ConversationRelay Error-Frame Recovery & `Test Line Glitch` Drill.** Inbound Twilio ConversationRelay `{"type": "error"}` frames (such as mid-call STT/TTS static dropouts) are scrubbed of URLs/phone numbers/Twilio SIDs before logging, and immediately trigger an in-character recovery line on the active extension (Maren Solberg EXT 0, Dr. Henri Moreau EXT 1 in `en-US` or `fr-FR`, Viktor Lind EXT 2, or Tape Vault EXT 3) with a 3-second anti-storm cooldown (capped at 3 consecutive recoveries). Recovery totals flow into `VoiceLatencyTracker`, the Protocol Inspector waterfall (`· N recovered`), and `station9.audit/v1` exports, with a 1-click **Test Line Glitch** button (`#sim-line-glitch`) inside the Protocol Inspector (`312` tests passing: `159` pytest + `153` Vitest).
 
 ### What's new in v1.9
 

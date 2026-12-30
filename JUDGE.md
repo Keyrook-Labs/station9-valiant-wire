@@ -1,4 +1,4 @@
-# Judge Fast-Path — Station 9: Valiant Wire (`v1.9.0`)
+# Judge Fast-Path — Station 9: Valiant Wire (`v2.0.0`)
 
 **Track:** Twilio Voice AI Hackathon — Track 2: The Voice-First NPC  
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)  
@@ -19,7 +19,8 @@ Open **`http://127.0.0.1:8091/?demo=1`** (or click **Guided Replay** in the top 
 3. **Inspect Live Voice Latency & Barge-In Cutover:** Click **Protocol Inspector** to view:
    - `TTFT` (`Last`, `Avg`, `p50` / `p95`), full `TURN` duration, and `CUT` (server barge-in cutover latency) in the **Voice Link Waterfall** gauge.
    - Live raw ConversationRelay frames (`setup`, `prompt`, `interrupt`, `language`, `dtmf`, `text`, `play`) with HMAC signature verification badge.
-   - **Export Wire Log (.json)** (`station9.audit/v1`, redacted, including full `latency` breakdown).
+   - **Export Wire Log (.json)** (`station9.audit/v1`, redacted, including full `latency` breakdown and `errorRecoveries`).
+   - **Test Line Glitch:** Click **Test Line Glitch** inside the Protocol Inspector during a live simulated call to send an authentic Twilio `{"type":"error","code":64101}` frame and hear the active 1987 switchboard character (Maren / Dr. Moreau EN or FR / Viktor / Vault) deliver an in-character static recovery with anti-storm throttling.
 4. **Declassified Dossier & Spoiler-Safe Brief:** Click **Case Dossier** → **Print A4 Dossier** or **Export Case Brief (.md)**.
 5. **Jump Directly to Any Moment:** Click **Rebuttal**, **Cross-Exam**, or **Vault Opened** on the case beat rail to wind a fresh session straight to that beat and take over live.
 

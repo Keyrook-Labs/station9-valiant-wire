@@ -273,6 +273,8 @@ class RelaySession:
         self.transfer_armed = False
         self.viktor_interrupted = False
         self.audio_clock = 0.0
+        self.last_error_recovery_at = -1e9
+        self.consecutive_error_recoveries = 0
 
     def broadcast(self) -> None:
         self.hub.publish(self.caller_hash, "state", snapshot=snapshot(self.db, self.hub, self.caller_hash))
@@ -592,6 +594,7 @@ class RelaySession:
         if kind == "prompt":
             prompt = frame.get("voicePrompt")
             if frame.get("last") is not False and isinstance(prompt, str) and prompt.strip():
+                self.consecutive_error_recoveries = 0
                 started = perf_counter()
                 await self.stop_generation()
                 lang = frame.get("lang", "")
@@ -618,6 +621,7 @@ class RelaySession:
         elif kind == "dtmf":
             digit = frame.get("digit")
             if isinstance(digit, str) and len(digit) == 1 and digit in "0123456789*#":
+                self.consecutive_error_recoveries = 0
                 vault_digit = self.state["activeExtension"] == "3" and digit.isdigit() and not self.transfer_armed
                 if not vault_digit:
                     await self.stop_generation()
@@ -630,9 +634,38 @@ class RelaySession:
                         self.publish_rollback(turn, frames)
                 await self.dtmf(digit)
         elif kind in ("error", "info"):
-            self.log_frame("inbound", frame)
             if kind == "error":
-                LOG.warning("Conversation Relay reported an error frame")
+                raw_desc = str(frame.get("description") or "line static")
+                safe_desc = re.sub(r"https?://\S+|\+?[0-9]{7,15}|(?:AC|CA|VX|SK)[0-9a-fA-F]{24,}", "[redacted]", raw_desc)[:120]
+                safe_code = frame.get("code") if isinstance(frame.get("code"), int) else None
+                self.log_frame("inbound", {"type": "error", "code": safe_code, "description": safe_desc})
+                LOG.warning("Conversation Relay reported an error frame: %s", safe_desc)
+                now_mono = monotonic()
+                can_recover = (
+                    (now_mono - self.last_error_recovery_at) >= 3.0
+                    and self.consecutive_error_recoveries < 3
+                )
+                if can_recover:
+                    self.last_error_recovery_at = now_mono
+                    self.consecutive_error_recoveries += 1
+                    self.hub.telemetry[self.caller_hash].record_error_recovery()
+                    await self.stop_generation()
+                    ext = self.state["activeExtension"]
+                    lang = self.state["currentLanguage"]
+                    if ext == "1" and lang == "fr-FR":
+                        line = "Ici Moreau—la ligne a grésillé sur le poste d'archives. Veuillez répéter, s'il vous plaît."
+                    elif ext == "1":
+                        line = "Moreau here—your voice faded out on the archive line. Please repeat that."
+                    elif ext == "2":
+                        line = "Lind here—bad connection down in engineering. Say that again, and make it quick."
+                    elif ext == "3":
+                        line = "Station Nine tape vault. Line static detected. Key the four-digit vault code, or press pound then an extension."
+                    else:
+                        line = "Station Nine, Maren here—sea static broke you up on the trunk. Repeat that, or press 1, 2, or 3 to patch an extension."
+                    self.start_generation(self.speak(story.Reply(line, scripted=True), via="error_recovery"))
+                    self.broadcast()
+            else:
+                self.log_frame("inbound", frame)
         return True
 
     async def run(self) -> None:

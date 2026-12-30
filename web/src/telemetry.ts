@@ -17,6 +17,7 @@ export interface RelayTelemetry {
   lastSwitch: { from: Language; to: Language } | null;
   /** Every key the caller pressed, in order. */
   dtmfKeys: string;
+  errorRecoveries?: number;
   signature: Signature;
 }
 
@@ -84,6 +85,7 @@ export function relayTelemetry(events: readonly ProtocolEvent[], turns: readonly
   let languageSwitches = 0;
   let lastSwitch: RelayTelemetry['lastSwitch'] = null;
   let dtmfKeys = '';
+  let errorRecoveries = 0;
   let signature: Signature = null;
 
   for (const { direction, frame_type: type, payload } of events) {
@@ -94,6 +96,8 @@ export function relayTelemetry(events: readonly ProtocolEvent[], turns: readonly
         : payload.signatureVerified === false ? 'simulator' : null;
     } else if (type === 'dtmf' && direction === 'inbound' && typeof payload.digit === 'string') {
       dtmfKeys += payload.digit;
+    } else if (type === 'error' && direction === 'inbound') {
+      errorRecoveries += 1;
     } else if (type === 'language' && direction === 'outbound') {
       const next = payload.ttsLanguage;
       // A patch can resend the current language to refresh the voice, which is not a switch.
@@ -116,6 +120,7 @@ export function relayTelemetry(events: readonly ProtocolEvent[], turns: readonly
     languageSwitches,
     lastSwitch,
     dtmfKeys,
+    errorRecoveries,
     signature,
   };
 }

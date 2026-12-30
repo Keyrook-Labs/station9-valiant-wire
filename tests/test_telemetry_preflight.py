@@ -66,7 +66,7 @@ def test_preflight_demo_and_secret_free_live_readiness(client, monkeypatch):
     assert demo.headers["Cache-Control"] == "no-store"
     body = demo.json()
     assert body["service"] == "station9-valiant-wire"
-    assert body["version"] == api.VERSION == "1.9.0"
+    assert body["version"] == api.VERSION == "2.0.0"
     assert body["status"] == "demo"
     assert body["live_ready"] is False
     assert body["checks"]["sqlite_write"] == {"journal_mode": "wal", "writable": True, "ready": True}

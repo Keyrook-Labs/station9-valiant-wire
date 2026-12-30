@@ -523,6 +523,14 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     queued.current = digits.map((digit, index) => window.setTimeout(() => dial(digit), index * 240));
   };
 
+  const simulateGlitch = () => {
+    if (!relay.current || transport !== 'simulator') return;
+    bargeIn();
+    assembler.current.abort();
+    setLive(null);
+    relay.current.send({ type: 'error', code: 64101, description: 'Simulated North Sea trunk static' } as never);
+  };
+
   const startListening = () => {
     const Recognizer = recognitionClass();
     if (!Recognizer || !relay.current || listening) return;
@@ -670,7 +678,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     /** Stops local playback without sending an interrupt, so nothing is rolled back. */
     hush: silence,
     linesHeard,
-    pickUp, endCall, say, sayOn, dial, dialSequence, interrupt, cutAt, startListening, stopListening, reset, newCase,
+    pickUp, endCall, say, sayOn, dial, dialSequence, simulateGlitch, interrupt, cutAt, startListening, stopListening, reset, newCase,
     callOut,
     watchCalls, stopWatching, unpin, switchCall, dismissNotice: () => setNotice(''),
   };

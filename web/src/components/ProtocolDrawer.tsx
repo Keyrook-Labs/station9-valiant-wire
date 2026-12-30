@@ -79,7 +79,10 @@ function Telemetry({ readings, waterfall, provider }: {
         </div>
         <div><dt>Dialogue</dt><dd>{provider}</dd></div>
         <div className="wf-gauge" data-wf="station9">
-          <dt>Voice link waterfall · p50 / last</dt>
+          <dt>
+            Voice link waterfall · p50 / last
+            {(readings.errorRecoveries ?? 0) > 0 ? ` · ${readings.errorRecoveries} recovered` : ''}
+          </dt>
           <dd className="wf-grid">
             <span className="wf-cell">
               <em>TTFT</em>
@@ -172,6 +175,16 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
           <input type="checkbox" checked={hideTokens} onChange={(e) => setHideTokens(e.target.checked)} />
           Hide text token frames
         </label>
+        <button
+          type="button"
+          id="sim-line-glitch"
+          className="key-button"
+          disabled={station.transport !== 'simulator' || station.phase === 'idle'}
+          onClick={station.simulateGlitch}
+          title="Send a ConversationRelay error frame to test North Sea line-static voice recovery"
+        >
+          Test Line Glitch
+        </button>
         <WireLogExport caseId={snapshot?.sessionId ?? null} />
       </div>
       <ol className="frames">

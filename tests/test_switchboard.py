@@ -165,7 +165,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="1.9.0", liveView=True)
+                                   activeCalls=0, version="2.0.0", liveView=True)
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -1330,7 +1330,7 @@ def test_audit_schema_for_a_solved_case(client):
     assert list(report) == ["schema", "generatedAt", "service", "case", "redaction", "wire", "frames",
                             "clueProgression", "contradiction", "crossExamination", "channelPatches"]
     assert report["schema"] == "station9.audit/v1"
-    assert report["service"] == {"title": story.TITLE, "version": "1.9.0"}
+    assert report["service"] == {"title": story.TITLE, "version": "2.0.0"}
     assert report["case"] == {
         "ref": report["case"]["ref"], "solved": True, "active": False, "calls": 1, "activeExtension": "3",
         "language": "en-US", "trust": 50, "suspicion": 70, "interruptions": 2}
