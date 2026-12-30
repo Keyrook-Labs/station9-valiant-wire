@@ -1330,7 +1330,9 @@ def test_audit_schema_for_a_solved_case(client):
         assert list(guided_beats(socket)) == ["harbour", "lighthouse", "rebuttal", "confession", "safe"]
     report = audit(client)
     assert list(report) == ["schema", "generatedAt", "service", "case", "redaction", "wire", "frames",
-                            "clueProgression", "contradiction", "crossExamination", "channelPatches"]
+                            "clueProgression", "contradiction", "crossExamination", "channelPatches", "integrity"]
+    assert report["integrity"]["algorithm"] == "SHA-256"
+    assert len(report["integrity"]["canonicalSha256"]) == 64
     assert report["schema"] == "station9.audit/v1"
     assert report["service"] == {"title": story.TITLE, "version": "2.2.0"}
     assert report["case"] == {

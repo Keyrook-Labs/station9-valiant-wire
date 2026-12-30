@@ -145,7 +145,7 @@ def build_audit(db: Database, caller_hash: str, *, active: bool, version: str,
         }
 
     listed = sum(count for kind, count in counts.items() if kind in FRAME_FIELDS)
-    return {
+    return seal_audit({
         "schema": SCHEMA,
         "generatedAt": iso(time.time()),
         "service": {"title": story.TITLE, "version": version},
@@ -175,4 +175,26 @@ def build_audit(db: Database, caller_hash: str, *, active: bool, version: str,
              "channel": story.CHARACTERS[entry["ref"]]["name"], "via": entry["via"]}
             for entry in log if entry["kind"] == "patch"
         ],
-    }
+    })
+
+
+def _canonical_audit_bytes(document: dict) -> bytes:
+    payload = {k: v for k, v in document.items() if k != "integrity"}
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def seal_audit(document: dict) -> dict:
+    """Attach a canonical SHA-256 tamper-evident integrity digest to a redacted case audit."""
+    digest = hashlib.sha256(_canonical_audit_bytes(document)).hexdigest()
+    return {**document, "integrity": {"algorithm": "SHA-256", "canonicalSha256": digest}}
+
+
+def verify_audit_integrity(document: dict) -> bool:
+    """Return True iff the case audit matches its canonical SHA-256 digest."""
+    integrity = document.get("integrity")
+    if not isinstance(integrity, dict) or integrity.get("algorithm") != "SHA-256":
+        return False
+    expected = integrity.get("canonicalSha256")
+    if not isinstance(expected, str) or len(expected) != 64:
+        return False
+    return hashlib.sha256(_canonical_audit_bytes(document)).hexdigest() == expected
