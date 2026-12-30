@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <style>
+      .bg { fill: #151310; }
+      .panel { fill: #1E1A15; stroke: #4B402D; stroke-width: 1.8; }
+      .panel-brass { fill: #251F16; stroke: #C9A45C; stroke-width: 1.8; }
+      .panel-paper { fill: #EDE4D0; stroke: #B6A484; stroke-width: 1.8; }
+      .panel-red { fill: #2A1715; stroke: #C44536; stroke-width: 1.8; }
+      .title { font: 700 26px Georgia, "Times New Roman", serif; fill: #F4EAD5; letter-spacing: 0.6px; }
+      .sub { font: 500 14px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #BFA87A; }
+      .sec { font: 700 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #D9B36C; letter-spacing: 1.2px; }
+      .h3 { font: 700 16.5px Georgia, "Times New Roman", serif; fill: #F4EAD5; }
+      .h3-dark { font: 700 16.5px Georgia, "Times New Roman", serif; fill: #221B12; }
+      .body { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #D4C8B0; }
+      .body-dark { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #3D3223; }
+      .dim { font: 500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #9A8A6C; }
+      .badge-b { fill: #2F2516; stroke: #C9A45C; stroke-width: 1.2; }
+      .badge-r { fill: #3A1B18; stroke: #D95A4A; stroke-width: 1.2; }
+      .arrow-b { fill: none; stroke: #D9B36C; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-r { fill: none; stroke: #D95A4A; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow-p { fill: none; stroke: #8FBE9E; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+      .lbl { font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #F4EAD5; }
+    </style>
+    <marker id="mb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D9B36C" />
+    </marker>
+    <marker id="mr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D95A4A" />
+    </marker>
+    <marker id="mp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8FBE9E" />
+    </marker>
+  </defs>
+
+  <rect width="1600" height="900" class="bg" />
+
+  <!-- Header -->
+  <rect x="44" y="32" width="1512" height="62" rx="10" class="panel-brass" />
+  <circle cx="72" cy="63" r="7" fill="#E59A38" />
+  <text x="94" y="59" class="title">STATION 9: VALIANT WIRE · 1987 Maritime Switchboard Architecture</text>
+  <text x="94" y="80" class="sub" font-size="13">Track 2 NPC · Twilio ConversationRelay · Heard-Only Barge-In Cross-Exam · EN/FR · Persistent Case</text>
+  <rect x="1222" y="45" width="314" height="36" rx="6" class="badge-b" />
+  <text x="1379" y="68" text-anchor="middle" class="body">319 TESTS · 5 WAV CUES · HMAC</text>
+
+  <!-- Column 1: Detective Caller & Twilio Edge -->
+  <rect x="44" y="114" width="320" height="668" rx="12" class="panel" />
+  <text x="64" y="142" class="sec">01 // CALLER &amp; MARITIME LINE</text>
+
+  <rect x="64" y="160" width="280" height="134" rx="8" class="panel-brass" />
+  <text x="80" y="186" class="h3">Detective Caller (PSTN / SDK)</text>
+  <text x="80" y="210" class="body">• Dials Station 9 North Sea line</text>
+  <text x="80" y="230" class="body">• Patches extensions via DTMF 0–3</text>
+  <text x="80" y="250" class="body">• Interrupts witnesses mid-alibi</text>
+  <text x="80" y="274" class="dim">Hang up &amp; call back: case persists</text>
+
+  <rect x="64" y="320" width="280" height="232" rx="8" class="panel-brass" />
+  <text x="80" y="346" class="h3">Twilio ConversationRelay</text>
+  <rect x="80" y="360" width="248" height="26" rx="5" class="badge-b" />
+  <text x="204" y="378" text-anchor="middle" class="body">POST /twiml/voice → /ws/relay</text>
+  <text x="80" y="410" class="body">• Real-time interruptible STT/TTS</text>
+  <text x="80" y="430" class="body">• Google Neural2 (en-US &amp; fr-FR)</text>
+  <text x="80" y="450" class="body">• Mid-call language switch frames</text>
+  <text x="80" y="470" class="body">• 5 Procedural maritime WAV cues</text>
+  <text x="80" y="490" class="body">• Interim captions (last: false)</text>
+  <text x="80" y="528" class="dim">X-Twilio-Signature HMAC-SHA1</text>
+
+  <rect x="64" y="578" width="280" height="184" rx="8" class="panel-red" />
+  <text x="80" y="604" class="h3">Heard-Only Provenance</text>
+  <text x="80" y="628" class="body">• Aligns utteranceUntilInterrupt</text>
+  <text x="80" y="648" class="body">• Unheard clues, reel digits, and</text>
+  <text x="80" y="668" class="body">  confessions stay STRICTLY locked</text>
+  <text x="80" y="688" class="body">• Viktor breaks ONLY when caller</text>
+  <text x="80" y="708" class="body">  cites heard EX-04 + EX-05</text>
+  <text x="80" y="740" class="dim">Zero premature clue leakage</text>
+
+  <!-- Column 2: 1987 Switchboard Server -->
+  <rect x="424" y="114" width="676" height="668" rx="12" class="panel" />
+  <text x="444" y="142" class="sec">02 // FASTAPI SWITCHBOARD ENGINE &amp; 4 LIVE EXTENSIONS</text>
+
+  <rect x="444" y="160" width="636" height="106" rx="8" class="panel-brass" />
+  <text x="462" y="186" class="h3">ConversationRelay Wire Handler · WSS /ws/relay &amp; /ws/sim</text>
+  <text x="462" y="208" class="body">IN  ▼  setup · prompt (last:false|true) · interrupt · dtmf · error</text>
+  <text x="462" y="228" class="body">OUT ▲  text (tokens) · language (en-US/fr-FR) · play (WAV) · end</text>
+  <text x="462" y="250" class="dim" font-size="11">Server-side [phone]/[email] redaction · 16s in-character silence nudges · 3s glitch guard</text>
+
+  <!-- 4 Extensions -->
+  <rect x="444" y="286" width="150" height="170" rx="8" class="panel" />
+  <text x="458" y="312" class="h3">EXT 0 · Maren</text>
+  <text x="458" y="332" class="dim">Night Operator</text>
+  <text x="458" y="356" class="body">21:14 radar</text>
+  <text x="458" y="376" class="body">blackout log &amp;</text>
+  <text x="458" y="396" class="body">Bergen manifest</text>
+  <text x="458" y="426" class="dim">en-US Neural2</text>
+
+  <rect x="606" y="286" width="150" height="170" rx="8" class="panel-brass" />
+  <text x="620" y="312" class="h3">EXT 1 · Moreau</text>
+  <text x="620" y="332" class="dim">Radio Archivist</text>
+  <text x="620" y="356" class="body">Mid-call French</text>
+  <text x="620" y="376" class="body">coastguard cable</text>
+  <text x="620" y="396" class="body">&amp; Tape 4 wipe</text>
+  <text x="620" y="426" class="dim">en-US ↔ fr-FR</text>
+
+  <rect x="768" y="286" width="150" height="170" rx="8" class="panel-red" />
+  <text x="782" y="312" class="h3">EXT 2 · Viktor</text>
+  <text x="782" y="332" class="dim">Chief Engineer</text>
+  <text x="782" y="356" class="body">Pier 2 alibi</text>
+  <text x="782" y="376" class="body">Barge-in cross-</text>
+  <text x="782" y="396" class="body">exam → reel 19</text>
+  <text x="782" y="426" class="dim">Contradiction</text>
+
+  <rect x="930" y="286" width="150" height="170" rx="8" class="panel-brass" />
+  <text x="944" y="312" class="h3">EXT 3 · Vault</text>
+  <text x="944" y="332" class="dim">Auto Tape Vault</text>
+  <text x="944" y="356" class="body">4/4 clearance</text>
+  <text x="944" y="376" class="body">checks before</text>
+  <text x="944" y="396" class="body">DTMF unlock</text>
+  <text x="944" y="426" class="dim">Lock Proofs 4/4</text>
+
+  <!-- Persistence + Telemetry -->
+  <rect x="444" y="478" width="310" height="284" rx="8" class="panel" />
+  <text x="462" y="506" class="h3">SQLite WAL Investigation Ledger</text>
+  <text x="462" y="532" class="body">• Cross-call case persistence by</text>
+  <text x="462" y="552" class="body">  caller identity / session</text>
+  <text x="462" y="576" class="body">• Storage-time redaction via</text>
+  <text x="462" y="596" class="body">  server/redaction.py (zero raw PII)</text>
+  <text x="462" y="620" class="body">• Never persists volatile partial</text>
+  <text x="462" y="640" class="body">  captions into DB or exhibits</text>
+  <text x="462" y="664" class="body">• LLM dialogue adapter + faithful</text>
+  <text x="462" y="684" class="body">  deterministic rehearsal engine</text>
+  <text x="462" y="726" class="dim">GET /api/state/{id} · /reset</text>
+  <text x="462" y="746" class="dim">GET /api/cases/{id}/audit</text>
+
+  <rect x="770" y="478" width="310" height="284" rx="8" class="panel" />
+  <text x="788" y="506" class="h3">Preflight &amp; Voice Waterfall</text>
+  <text x="788" y="532" class="body">• GET /api/preflight verifies HMAC,</text>
+  <text x="788" y="552" class="body">  WSS /ws/relay, SQLite WAL, LLM,</text>
+  <text x="788" y="572" class="body">  Voice SDK &amp; 5/5 maritime WAV cues</text>
+  <text x="788" y="596" class="body">• VoiceLatencyTracker computes live</text>
+  <text x="788" y="616" class="body">  TTFT, Turn &amp; Barge-In Cutover p50</text>
+  <text x="788" y="640" class="body">• Session-pinned Watch Live Calls</text>
+  <text x="788" y="660" class="body">  strictly isolates PSTN from /ws/sim</text>
+  <text x="788" y="726" class="dim">GET /api/preflight · /api/health</text>
+  <text x="788" y="746" class="dim">POST /api/call/outbound</text>
+
+  <!-- Column 3: 1987 Intercept Console & Dossier -->
+  <rect x="1160" y="114" width="396" height="668" rx="12" class="panel" />
+  <text x="1180" y="142" class="sec">03 // 1987 INTERCEPT CONSOLE &amp; DOSSIER</text>
+
+  <rect x="1180" y="160" width="356" height="260" rx="8" class="panel-brass" />
+  <text x="1198" y="186" class="h3">Brass &amp; Bakelite Switchboard UI</text>
+  <text x="1198" y="208" class="dim">WSS /ws/console/{session_id}</text>
+  <text x="1198" y="234" class="body">• Reel-to-reel magnetic tape &amp; VU meter</text>
+  <text x="1198" y="254" class="body">• Patch-cord cordwell (EXT 0–3)</text>
+  <text x="1198" y="274" class="body">• 4 Nixie Vault Lock-Proof cells</text>
+  <text x="1198" y="294" class="body">• Admiralty North Sea Sector Chart</text>
+  <text x="1198" y="314" class="body">• Teletype intercept + Beat-Rail jumps</text>
+  <text x="1198" y="334" class="body">• Live Wire Caption (Caller on wire…)</text>
+  <text x="1198" y="354" class="body">• Protocol Drawer: Hide tokens + 3 Drills</text>
+  <text x="1198" y="394" class="dim">1280×800 Zero-Overflow · 0 Console Errors</text>
+
+  <rect x="1180" y="444" width="356" height="318" rx="8" class="panel-paper" />
+  <text x="1198" y="472" class="h3-dark">Declassified A4 Case Dossier</text>
+  <text x="1198" y="496" class="body-dark">• MV Valiant investigation ledger</text>
+  <text x="1198" y="518" class="body-dark">• Contradiction seal: EX-04 (21:22</text>
+  <text x="1198" y="538" class="body-dark">  wipe) vs EX-05 (21:30 Pier 2 alibi)</text>
+  <text x="1198" y="562" class="body-dark">• Heard-only provenance chain per clue</text>
+  <text x="1198" y="586" class="body-dark">• Section 4: Live Voice Link Waterfall</text>
+  <text x="1198" y="606" class="body-dark">  (TTFT · Turn · Barge-In Cutover p50)</text>
+  <text x="1198" y="630" class="body-dark">• Exportable station9.audit/v1 JSON</text>
+  <text x="1198" y="650" class="body-dark">  with verified phone/email redaction</text>
+  <rect x="1198" y="684" width="320" height="50" rx="6" fill="#221B12" />
+  <text x="1358" y="707" text-anchor="middle" class="body">CASE DOSSIER (A4 PRINT)</text>
+  <text x="1358" y="725" text-anchor="middle" class="dim">Export Wire Log · station9.audit/v1</text>
+
+  <!-- Arrows -->
+  <path d="M204 294 V318" class="arrow-b" marker-end="url(#mb)" />
+  <path d="M344 436 H414 V212 H442" class="arrow-b" marker-start="url(#mb)" marker-end="url(#mb)" />
+  <text x="348" y="424" class="lbl">WSS</text>
+  <path d="M344 668 H414 V616 H442" class="arrow-r" marker-start="url(#mr)" marker-end="url(#mr)" />
+  <text x="348" y="656" class="lbl">Heard-Only</text>
+  <path d="M1100 248 H1178" class="arrow-p" marker-end="url(#mp)" />
+  <text x="1108" y="236" class="lbl">WS Push</text>
+  <path d="M1080 618 H1178" class="arrow-b" marker-end="url(#mb)" />
+  <text x="1106" y="606" class="lbl">Audit/PDF</text>
+
+  <!-- Footer -->
+  <rect x="44" y="806" width="1512" height="58" rx="10" class="panel" />
+  <circle cx="76" cy="835" r="6" fill="#D9B36C" />
+  <text x="92" y="840" class="body">Twilio ConversationRelay + Bilingual en-US/fr-FR Switch</text>
+  <circle cx="520" cy="835" r="6" fill="#D95A4A" />
+  <text x="536" y="840" class="body">Heard-Only Barge-In Cross-Examination Proof</text>
+  <circle cx="888" cy="835" r="6" fill="#8FBE9E" />
+  <text x="904" y="840" class="body">Brass Console + SQLite WAL</text>
+  <text x="1532" y="840" text-anchor="end" class="dim">github.com/Keyrook-Labs/station9-valiant-wire</text>
+</svg>

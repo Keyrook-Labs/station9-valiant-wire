@@ -122,7 +122,7 @@ Open the console and press **Watch call** beside the number (or **Protocol Inspe
 
 ## Architecture
 
-![Station 9: Valiant Wire architecture](docs/architecture.svg)
+![Station 9: Valiant Wire 1987 Maritime Switchboard Architecture](docs/architecture-diagram.png)
 
 Full protocol walkthrough, Twilio security hardening (`X-Twilio-Signature` HMAC-SHA1 on both HTTP webhooks and WebSocket handshakes, per-IP & per-destination outbound rate limiting), and state-machine details are documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
