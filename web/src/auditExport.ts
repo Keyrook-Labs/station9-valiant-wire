@@ -27,11 +27,21 @@ export function downloadJson(name: string, text: string, doc: Document = documen
   downloadFile(name, text, 'application/json', doc);
 }
 
-/** Fetches the audit for a case and downloads it. Resolves to the file name. */
-export async function exportWireLog(caseId: string, { fetchAudit = api.audit, save = downloadJson } = {}) {
+export function auditIntegrityTag(audit: Pick<AuditLog, 'integrity'> | null | undefined): string {
+  const digest = audit?.integrity?.canonicalSha256;
+  return typeof digest === 'string' && /^[0-9a-f]{64}$/i.test(digest) ? `SHA-256 ${digest.slice(0, 8)}…` : '';
+}
+
+/** Fetches the audit for a case and downloads it. Resolves to filename + optional integrity seal tag. */
+export async function exportWireLogDetailed(caseId: string, { fetchAudit = api.audit, save = downloadJson } = {}) {
   const audit = await fetchAudit(caseId);
   if (audit?.schema !== AUDIT_SCHEMA) throw new Error('The server did not return a Station 9 audit.');
   const name = auditFileName(audit);
   save(name, `${JSON.stringify(audit, null, 2)}\n`);
-  return name;
+  return { filename: name, integrityTag: auditIntegrityTag(audit) };
+}
+
+/** Fetches the audit for a case and downloads it. Resolves to the file name. */
+export async function exportWireLog(caseId: string, opts: { fetchAudit?: typeof api.audit; save?: typeof downloadJson } = {}) {
+  return (await exportWireLogDetailed(caseId, opts)).filename;
 }

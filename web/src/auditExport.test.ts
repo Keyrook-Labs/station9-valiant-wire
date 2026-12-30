@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AUDIT_SCHEMA, auditFileName, downloadJson, exportWireLog } from './auditExport';
+import { AUDIT_SCHEMA, auditFileName, auditIntegrityTag, downloadJson, exportWireLog, exportWireLogDetailed } from './auditExport';
 import { caseSnapshot } from './caseFixture';
 import { ProtocolDrawer } from './components/ProtocolDrawer';
 import { api } from './relayClient';
@@ -43,6 +43,18 @@ describe('wire log export', () => {
     expect(name).toBe(NAME);
     expect(JSON.parse(text)).toEqual(AUDIT);
     expect(text).toContain(`\n  "schema": "${AUDIT_SCHEMA}",\n`);
+  });
+
+  it('extracts the truncated SHA-256 seal tag when integrity metadata is present', async () => {
+    const sha = '9a8b7c6d' + 'e'.repeat(56);
+    const sealed = { ...AUDIT, integrity: { algorithm: 'SHA-256' as const, canonicalSha256: sha } };
+    expect(auditIntegrityTag(AUDIT)).toBe('');
+    expect(auditIntegrityTag(sealed)).toBe('SHA-256 9a8b7c6d…');
+    const save = vi.fn();
+    await expect(exportWireLogDetailed('abc', { fetchAudit: async () => sealed, save })).resolves.toEqual({
+      filename: NAME,
+      integrityTag: 'SHA-256 9a8b7c6d…',
+    });
   });
 
   it('saves nothing when the request fails or the answer is not an audit', async () => {

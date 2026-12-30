@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { exportWireLog } from '../auditExport';
+import { exportWireLogDetailed } from '../auditExport';
 import {
   formatLatencyMs, relayTelemetry, voiceWaterfall, type RelayTelemetry, type Signature, type VoiceWaterfall,
 } from '../telemetry';
@@ -133,7 +133,8 @@ function WireLogExport({ caseId }: { caseId: string | null }) {
     setBusy(true);
     setResult(null);
     try {
-      setResult({ error: false, text: `Saved ${await exportWireLog(id)}` });
+      const { filename, integrityTag } = await exportWireLogDetailed(id);
+      setResult({ error: false, text: `Saved ${filename}${integrityTag ? ` · ${integrityTag}` : ''}` });
     } catch (error) {
       setResult({ error: true, text: `Export failed. ${(error as Error).message}` });
     } finally {

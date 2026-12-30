@@ -242,6 +242,10 @@ export interface AuditLog {
     channel: string;
     via: 'setup' | 'dtmf' | 'voice';
   })[];
+  integrity?: {
+    algorithm: 'SHA-256';
+    canonicalSha256: string;
+  };
 }
 
 /** Frames the server sends on /ws/sim, in the /ws/relay protocol */
