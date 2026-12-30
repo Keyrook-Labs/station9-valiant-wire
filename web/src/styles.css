@@ -800,9 +800,16 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 .operator input { flex: 1; }
 .operator span { color: var(--engrave); font-family: var(--mono); }
 .frame-tools {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px;
-  padding: 5px 18px; border-block: 1px solid var(--rule);
+  display: grid; gap: 6px;
+  padding: 8px 18px; border-block: 1px solid var(--rule);
 }
+.frame-tools-top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+}
+.frame-tools-drills {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+}
+.frame-tools-drills .key-button { width: 100%; justify-content: center; }
 .export-status:empty { display: none; }
 .check { display: flex; gap: 8px; font-size: 12.5px; }
 .frame-tools .key-button { height: 28px; font-size: 12.5px; }

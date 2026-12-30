@@ -233,8 +233,7 @@ export function ProtocolDrawer({ station, onClose, initialPreflight = null }: {
       </section>
       <form className="operator" onSubmit={follow}>
         <label htmlFor="console-key">
-          <strong>Watch Twilio calls</strong> · real phone calls only, never the browser simulator. Read-only, with
-          numbers and CallSids masked. The console pins the first call to attach.
+          <strong>Watch Twilio calls</strong> · read-only PSTN feed (numbers &amp; CallSids masked)
         </label>
         <input id="console-key" type="password" autoComplete="off" value={key} placeholder="Operator key (optional)"
           onChange={(e) => setKey(e.target.value)} />
@@ -245,42 +244,46 @@ export function ProtocolDrawer({ station, onClose, initialPreflight = null }: {
         <span role="status">{watching}</span>
       </form>
       <div className="frame-tools">
-        <label className="check">
-          <input type="checkbox" checked={hideTokens} onChange={(e) => setHideTokens(e.target.checked)} />
-          Hide text token frames
-        </label>
-        <button
-          type="button"
-          id="sim-line-glitch"
-          className="key-button"
-          disabled={station.transport !== 'simulator' || station.phase === 'idle'}
-          onClick={station.simulateGlitch}
-          title="Send a ConversationRelay error frame to test North Sea line-static voice recovery"
-        >
-          Test Line Glitch
-        </button>
-        <button
-          type="button"
-          id="sim-silence-nudge"
-          className="key-button"
-          disabled={station.transport !== 'simulator' || station.phase !== 'connected'
-            || !station.live || station.speaking || station.listening}
-          onClick={station.simulateSilenceNudge}
-          title="Test the active extension’s silence check-in between turns"
-        >
-          Test Silence Nudge
-        </button>
-        <button
-          type="button"
-          id="sim-partial-caption"
-          className="key-button"
-          disabled={station.transport !== 'simulator' || station.phase === 'idle'}
-          onClick={station.simulatePartialCaption}
-          title="Send an interim ConversationRelay speech frame (last: false) with synthetic phone & email to verify redaction"
-        >
-          Test Live Caption
-        </button>
-        <WireLogExport caseId={snapshot?.sessionId ?? null} />
+        <div className="frame-tools-top">
+          <label className="check">
+            <input type="checkbox" checked={hideTokens} onChange={(e) => setHideTokens(e.target.checked)} />
+            Hide tokens
+          </label>
+          <WireLogExport caseId={snapshot?.sessionId ?? null} />
+        </div>
+        <div className="frame-tools-drills" role="group" aria-label="Protocol drill buttons">
+          <button
+            type="button"
+            id="sim-line-glitch"
+            className="key-button"
+            disabled={station.transport !== 'simulator' || station.phase === 'idle'}
+            onClick={station.simulateGlitch}
+            title="Send a ConversationRelay error frame to test North Sea line-static voice recovery"
+          >
+            Test Line Glitch
+          </button>
+          <button
+            type="button"
+            id="sim-silence-nudge"
+            className="key-button"
+            disabled={station.transport !== 'simulator' || station.phase !== 'connected'
+              || !station.live || station.speaking || station.listening}
+            onClick={station.simulateSilenceNudge}
+            title="Test the active extension’s silence check-in between turns"
+          >
+            Test Silence Nudge
+          </button>
+          <button
+            type="button"
+            id="sim-partial-caption"
+            className="key-button"
+            disabled={station.transport !== 'simulator' || station.phase === 'idle'}
+            onClick={station.simulatePartialCaption}
+            title="Send an interim ConversationRelay speech frame (last: false) with synthetic phone & email to verify redaction"
+          >
+            Test Live Caption
+          </button>
+        </div>
       </div>
       {partialPrompt && (
         <div className="drawer-partial mono" role="status" aria-label="Live redacted wire caption">
