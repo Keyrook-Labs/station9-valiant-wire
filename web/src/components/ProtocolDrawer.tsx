@@ -47,7 +47,7 @@ function HmacBadge({ signature }: { signature: Signature }) {
 function Telemetry({ readings, waterfall, provider }: {
   readings: RelayTelemetry; waterfall: VoiceWaterfall; provider: string;
 }) {
-  const { lastSwitch, dtmfKeys } = readings;
+  const { lastSwitch, dtmfKeys, silenceReprompts } = readings;
   const ttftDisplay = waterfall.ttftLastMs ?? readings.lastTtftMs;
   const scale = Math.max(40, waterfall.turnP50Ms ?? 0, waterfall.turnLastMs ?? 0, ttftDisplay ?? 0, waterfall.cutoverLastMs ?? 0);
   const pct = (value: number | null) => (value === null ? 0 : Math.max(5, Math.min(100, Math.round((value / scale) * 100))));
@@ -82,6 +82,7 @@ function Telemetry({ readings, waterfall, provider }: {
           <dt>
             Voice link waterfall · p50 / last
             {(readings.errorRecoveries ?? 0) > 0 ? ` · ${readings.errorRecoveries} recovered` : ''}
+            {silenceReprompts > 0 ? ` · ${silenceReprompts} check-in${silenceReprompts === 1 ? '' : 's'}` : ''}
           </dt>
           <dd className="wf-grid">
             <span className="wf-cell">
@@ -141,7 +142,7 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
   const { snapshot, events, health, watch = 'off', liveCalls = [] } = station;
   const shown = events.filter((event) => !(hideTokens && event.frame_type === 'text')).reverse();
   const turns = snapshot?.transcripts ?? [];
-  const readings = relayTelemetry(events, turns);
+  const readings = relayTelemetry(events, turns, snapshot?.latency);
   const waterfall = voiceWaterfall(turns, snapshot?.latency);
 
   const follow = (event: FormEvent) => {
@@ -184,6 +185,17 @@ export function ProtocolDrawer({ station, onClose }: { station: Station; onClose
           title="Send a ConversationRelay error frame to test North Sea line-static voice recovery"
         >
           Test Line Glitch
+        </button>
+        <button
+          type="button"
+          id="sim-silence-nudge"
+          className="key-button"
+          disabled={station.transport !== 'simulator' || station.phase !== 'connected'
+            || !station.live || station.speaking || station.listening}
+          onClick={station.simulateSilenceNudge}
+          title="Test the active extension’s silence check-in between turns"
+        >
+          Test Silence Nudge
         </button>
         <WireLogExport caseId={snapshot?.sessionId ?? null} />
       </div>

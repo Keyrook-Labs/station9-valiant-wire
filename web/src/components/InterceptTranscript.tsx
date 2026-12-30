@@ -76,9 +76,10 @@ function Turn({ turn, index, recall }: { turn: TranscriptTurn; index: number; re
   );
 }
 
-export function InterceptTranscript({ turns, live, rail, focusCut = false, recall = null }: {
+export function InterceptTranscript({ turns, live, partialPrompt, rail, focusCut = false, recall = null }: {
   turns: TranscriptTurn[];
   live: LiveTurn | null;
+  partialPrompt?: string;
   /** Extra hardware mounted under the panel head, such as the beat stepper. */
   rail?: ReactNode;
   /** Centers the most recent rolled-back turn instead of following the newest line. */
@@ -127,6 +128,9 @@ export function InterceptTranscript({ turns, live, rail, focusCut = false, recal
         <span className="mono">{turns.length} {turns.length === 1 ? 'entry' : 'entries'} · 1987-11 · UTC</span>
       </div>
       {rail}
+      <p className="wire-partial" title={partialPrompt || undefined} aria-hidden={!partialPrompt}>
+        {partialPrompt && `Caller on wire… "${partialPrompt}"`}
+      </p>
       <div className="telex" ref={list}>
         <div className="paper">
           <p className="telex-header mono">

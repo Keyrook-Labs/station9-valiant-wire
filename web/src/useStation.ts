@@ -24,7 +24,7 @@ export interface LiveTurn {
 interface Recognition {
   lang: string;
   interimResults: boolean;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
   onend: (() => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   start: () => void;
@@ -145,6 +145,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
   const [transport, setTransport] = useState<'simulator' | 'webrtc'>('simulator');
   const [language, setLanguage] = useState<Language>('en-US');
   const [live, setLive] = useState<LiveTurn | null>(null);
+  const [partialPrompt, setPartialPrompt] = useState('');
   const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
@@ -222,10 +223,13 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
       setEvents((current) => mergeEvents(current, rewritten));
     }
     if (message.type === 'state') {
+      if (!message.snapshot.active) setPartialPrompt('');
       setSnapshot(message.snapshot);
       setEvents((current) => mergeEvents(current, message.snapshot.protocolEvents));
     } else if (message.type === 'protocol') {
       setEvents((current) => mergeEvents(current, [message.event]));
+    } else if (message.type === 'partial') {
+      setPartialPrompt(message.text);
     } else if (message.type === 'rollback') {
       setSnapshot((current) => current && {
         ...current, state: { ...current.state, interruptionCount: message.interruptionCount },
@@ -238,9 +242,13 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     setSnapshot(null);
     setEvents([]);
     setHeld(null);
+    setPartialPrompt('');
     remoteDeck.current = IDLE_DECK;
     refreshRemote();
-    consoleClient.current = new ConsoleLiveClient(id, onConsole, setOnline, undefined,
+    consoleClient.current = new ConsoleLiveClient(id, onConsole, (up) => {
+      setOnline(up);
+      if (!up) setPartialPrompt('');
+    }, undefined,
       () => setNotice('That call is no longer available. Unpin to return to your own case.'));
   }, [onConsole, refreshRemote]);
 
@@ -284,12 +292,15 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     relay.current = null;
     phone.current?.hangUp();
     phone.current = null;
-    recognition.current?.abort();
+    const mic = recognition.current;
+    recognition.current = null;
+    mic?.abort();
     assembler.current.abort();
     pending.current = null;
     lastReply.current = '';
     silence();
     setLive(null);
+    setPartialPrompt('');
     setListening(false);
     setPhase('idle');
   }, [silence, unqueue]);
@@ -345,8 +356,9 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     return () => clearTimeout(timer);
   }, [interrupted]);
 
-  const sendPrompt = (prompt: string) => {
-    relay.current?.send({ type: 'prompt', voicePrompt: prompt, lang: languageRef.current, last: true });
+  const sendPrompt = (prompt: string, last = true) => {
+    if (last) setPartialPrompt('');
+    relay.current?.send({ type: 'prompt', voicePrompt: prompt, lang: languageRef.current, last });
   };
 
   const onFrame = (frame: RelayServerFrame) => {
@@ -430,6 +442,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
         end: (error) => {
           phone.current = null;
           setPhase('idle');
+          setPartialPrompt('');
           if (error) setNotice(`Twilio call ended: ${error}`);
         },
       });
@@ -454,6 +467,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     assembler.current.abort();
     lastReply.current = '';
     setLive(null);
+    setPartialPrompt('');
     setInterrupted(true);
     setTake((count) => count + 1);
     relay.current?.send({ type: 'interrupt', utteranceUntilInterrupt: prefix, durationUntilInterruptMs: duration });
@@ -499,11 +513,13 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     assembler.current.abort();
     setLive(null);
     pending.current = { prompt, armed: false };
+    setPartialPrompt('');
     relay.current.send({ type: 'dtmf', digit: extension });
   };
 
   const dial = (digit: DtmfKey) => {
     playDtmf(digit);
+    setPartialPrompt('');
     if (phone.current) return phone.current.sendDigits(digit);
     if (!relay.current) return;
     pending.current = null;
@@ -528,7 +544,11 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     bargeIn();
     assembler.current.abort();
     setLive(null);
-    relay.current.send({ type: 'error', code: 64101, description: 'Simulated North Sea trunk static' } as never);
+    relay.current.send({ type: 'error', code: 64101, description: 'Simulated North Sea trunk static' });
+  };
+
+  const simulateSilenceNudge = () => {
+    relay.current?.send({ type: 'info', event: 'silence_timeout' });
   };
 
   const startListening = () => {
@@ -537,12 +557,26 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     bargeIn();
     const session = new Recognizer();
     session.lang = languageRef.current;
-    session.interimResults = false;
-    session.onresult = (event) => sayRef.current(event.results[0][0].transcript);
-    session.onerror = (event) => {
-      if (event.error !== 'aborted') setNotice(`Microphone: ${event.error}. Type your line instead.`);
+    session.interimResults = true;
+    let interim = false;
+    session.onresult = ({ results }) => {
+      if (recognition.current !== session) return;
+      const result = results[0];
+      interim = !result.isFinal;
+      if (interim) sendPrompt(result[0].transcript, false);
+      else sayRef.current(result[0].transcript);
     };
-    session.onend = () => setListening(false);
+    session.onerror = (event) => {
+      if (recognition.current === session && event.error !== 'aborted') {
+        setNotice(`Microphone: ${event.error}. Type your line instead.`);
+      }
+    };
+    session.onend = () => {
+      if (recognition.current !== session) return;
+      if (interim) sendPrompt('', false);
+      recognition.current = null;
+      setListening(false);
+    };
     recognition.current = session;
     setListening(true);
     session.start();
@@ -559,6 +593,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
       setSnapshot(fresh);
       setEvents([]);
       setLive(null);
+      setPartialPrompt('');
       applyLanguage('en-US');
     } catch (error) {
       setNotice((error as Error).message);
@@ -666,7 +701,7 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     snapshot: view,
     /** The case as the server holds it, for scripts that skip ahead of the voice. */
     record: snapshot,
-    events, online, phase, transport, live: printedLive, speaking, listening, notice,
+    events, online, phase, transport, live: printedLive, partialPrompt, speaking, listening, notice,
     watch, pin, liveCalls,
     voicePreview, toggleVoicePreview, muted, toggleMute,
     language: phase === 'idle' ? view?.state.currentLanguage ?? language : language,
@@ -678,7 +713,8 @@ export function useStation({ demo = false }: { demo?: boolean } = {}) {
     /** Stops local playback without sending an interrupt, so nothing is rolled back. */
     hush: silence,
     linesHeard,
-    pickUp, endCall, say, sayOn, dial, dialSequence, simulateGlitch, interrupt, cutAt, startListening, stopListening, reset, newCase,
+    pickUp, endCall, say, sayOn, dial, dialSequence, simulateGlitch, simulateSilenceNudge,
+    interrupt, cutAt, startListening, stopListening, reset, newCase,
     callOut,
     watchCalls, stopWatching, unpin, switchCall, dismissNotice: () => setNotice(''),
   };

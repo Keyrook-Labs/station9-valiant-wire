@@ -44,6 +44,7 @@ def test_voice_latency_tracker_percentiles_and_fallback():
         tracker.record_ttft(sample)
     tracker.record_turn(88.3)
     tracker.record_barge_in_cutover(1.4)
+    tracker.record_silence_reprompt()
 
     summary = tracker.summary()
     assert summary["samples"] == 4
@@ -53,11 +54,13 @@ def test_voice_latency_tracker_percentiles_and_fallback():
     assert summary["turn"]["lastMs"] == 88.3
     assert summary["bargeInCutover"]["count"] == 1
     assert summary["bargeInCutover"]["p50Ms"] == 1.4
+    assert summary["silenceReprompts"] == 1
 
     cold = VoiceLatencyTracker().summary(fallback_ttft=[15, 25, 35])
     assert cold["samples"] == 3
     assert cold["ttft"]["p50Ms"] == 25.0
     assert cold["ttft"]["p95Ms"] == 35.0
+    assert cold["silenceReprompts"] == 0
 
 
 def test_preflight_demo_and_secret_free_live_readiness(client, monkeypatch):
@@ -66,7 +69,7 @@ def test_preflight_demo_and_secret_free_live_readiness(client, monkeypatch):
     assert demo.headers["Cache-Control"] == "no-store"
     body = demo.json()
     assert body["service"] == "station9-valiant-wire"
-    assert body["version"] == api.VERSION == "2.0.0"
+    assert body["version"] == api.VERSION == "2.1.0"
     assert body["status"] == "demo"
     assert body["live_ready"] is False
     assert body["checks"]["sqlite_write"] == {"journal_mode": "wal", "writable": True, "ready": True}
@@ -144,3 +147,4 @@ def test_ws_sim_tracks_ttft_turn_and_barge_in_cutover_across_snapshot_audit_and_
     assert reset["latency"]["samples"] == 0
     assert reset["latency"]["turn"]["count"] == 0
     assert reset["latency"]["bargeInCutover"]["count"] == 0
+    assert reset["latency"]["silenceReprompts"] == 0

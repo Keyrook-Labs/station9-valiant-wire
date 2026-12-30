@@ -186,7 +186,14 @@ describe('relay telemetry', () => {
   it('reads empty on a fresh case', () => {
     expect(relayTelemetry([], [])).toEqual({
       frames: 0, lastTtftMs: null, averageTtftMs: null, ttftSamples: 0, rollbacks: 0, rolledBackChars: 0,
-      languageSwitches: 0, lastSwitch: null, dtmfKeys: '', errorRecoveries: 0, signature: null,
+      languageSwitches: 0, lastSwitch: null, dtmfKeys: '', errorRecoveries: 0, silenceReprompts: 0, signature: null,
     });
+  });
+
+  it('counts only the silence check-ins reported by the relay', () => {
+    const events = [frame('info', { event: 'silence_timeout' }, 'inbound')];
+    const latency = { samples: 0, lastTtftMs: null, averageTtftMs: null, silenceReprompts: 2 };
+    expect(relayTelemetry(events, [], latency).silenceReprompts).toBe(2);
+    expect(relayTelemetry(events, []).silenceReprompts).toBe(0);
   });
 });

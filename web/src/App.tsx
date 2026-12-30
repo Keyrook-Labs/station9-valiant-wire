@@ -177,6 +177,7 @@ export default function App() {
           <InterceptTranscript
             turns={turns}
             live={station.live}
+            partialPrompt={station.partialPrompt}
             rail={(
               <>
                 <BeatStepper

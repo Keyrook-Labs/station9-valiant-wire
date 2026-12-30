@@ -153,7 +153,10 @@ export class ConsoleLiveClient {
   close(): void {
     this.closed = true;
     if (this.retry) clearTimeout(this.retry);
-    this.socket?.close();
+    if (this.socket) {
+      this.socket.onmessage = null;
+      this.socket.close();
+    }
   }
 }
 

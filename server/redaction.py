@@ -1,8 +1,8 @@
 """The one redactor. It runs before anything is stored, returned by the case API or broadcast.
 
 It masks phone numbers (E.164, U.S. domestic ten and seven digit, spaced single digits, spelled out),
-Twilio SIDs, LLM keys, bearer tokens and configured secrets, including ones that invisible or
-look-alike characters split or spell.
+email, spoken URLs, Twilio SIDs, LLM keys, bearer tokens and configured secrets, including ones
+that invisible or look-alike characters split or spell.
 """
 
 import os
@@ -33,6 +33,7 @@ KEYS = re.compile(
 )
 AUTHORIZATION = re.compile(r"\b(bearer|basic)\s+(?=[\w.~+/=\-]*\d)[\w.~+/=\-]{12,}", re.IGNORECASE)
 URL_LOGIN = re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)")
+SPOKEN_URL = re.compile(r"\b(?:(?:https?|wss?|ftp)://|www\.)[^\s<>\"']*", re.IGNORECASE)
 # E.164: whole, or else spaced out, or else a short run. A spaced number is taken whole, so no tail is left.
 E164_IN_TEXT = re.compile(
     r"(?<!\d)\+[1-9](?:[0-9]{7,14}(?!\d)|(?:[\s().\-]{0,2}[0-9]){6,14}(?!\d)|[0-9]{1,14}(?!\d))")
@@ -49,6 +50,8 @@ BETWEEN = rf"(?:{SEPARATOR}|\b(?:dash|hyphen|dot)\b)"
 GROUPED = re.compile(
     rf"(?<![\w+])(?:\+|\(\s?)?{ONE_DIGIT}(?:{BETWEEN}{{0,3}}{ONE_DIGIT}){{6,}}(?!\d)", re.IGNORECASE)
 ADDRESS = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
+DRAFT_ADDRESS = re.compile(r"[\w.+\-]+@[\w.\-]*\Z")
+DRAFT_CREDENTIAL = re.compile(r"\b(?:sk-[\w\-]*|AIza[\w\-]*|(?:AC|AP|CA|SK|VX)[0-9a-fA-F]{4,31})\Z")
 # A ten digit North American number, for identifiers, whose other digit runs are not phone numbers.
 NANP = re.compile(r"(?<![A-Za-z0-9])(?:\+?1[\s.\-]?)?\(?[2-9]\d{2}\)?[\s.\-]?\d{3}[\s.\-]?\d{4}(?![A-Za-z0-9])")
 # Fields the server or Twilio writes as identifiers or URLs, not as something a person said.
@@ -108,8 +111,13 @@ def _secrets() -> list[tuple[re.Pattern[str], str]]:
 
 def redact(text: str) -> str:
     """Anything a person or model said, or any payload value that could carry it."""
-    return mask(text, *_secrets(), (URL_LOGIN, REDACTED), (AUTHORIZATION, rf"\1 {REDACTED}"),
+    return mask(text, (SPOKEN_URL, REDACTED), *_secrets(), (AUTHORIZATION, rf"\1 {REDACTED}"),
                 (TWILIO_SID, REDACTED), (KEYS, REDACTED), (ADDRESS, EMAIL), (E164_IN_TEXT, PHONE), (GROUPED, PHONE))
+
+
+def redact_partial(text: str) -> str:
+    """Also cover unfinished addresses and credential prefixes as the caller is speaking."""
+    return mask(redact(text.rstrip()), (DRAFT_ADDRESS, EMAIL), (DRAFT_CREDENTIAL, REDACTED))
 
 
 def redact_identifier(text: str) -> str:

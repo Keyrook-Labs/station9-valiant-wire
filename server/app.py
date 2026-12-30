@@ -38,7 +38,7 @@ from .twilio_security import (
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 EXPECTED_AUDIO_CUES = (
     "ring.wav", "patch_click.wav", "radio_static.wav", "vault_unlock.wav", "vault_denied.wav",
 )
@@ -108,6 +108,7 @@ def twiml_response(relay_url: str, caller_hash: str | None) -> Response:
     relay = ET.SubElement(ET.SubElement(root, "Connect"), "ConversationRelay", {
         "url": relay_url, "dtmfDetection": "true", "interruptible": "true",
         "reportInputDuringAgentSpeech": "any", "welcomeGreeting": "",
+        "partialPrompts": "true", "partialPromptOnHangup": "false",
         "ttsProvider": "Google", "voice": CHARACTERS["0"]["voice"], "ttsLanguage": "en-US",
         "transcriptionProvider": "Google", "transcriptionLanguage": "en-US", "hints": SPEECH_HINTS,
     })

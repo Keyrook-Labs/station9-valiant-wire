@@ -113,6 +113,7 @@ export interface Latency {
   ttft?: LatencyMetric;
   turn?: LatencyMetric;
   bargeInCutover?: LatencyMetric;
+  silenceReprompts?: number;
 }
 
 /** Call figures over the whole case, counted by the server across every relay frame. */
@@ -259,9 +260,11 @@ export type RelayServerFrame =
 /** Frames the browser sends on /ws/sim */
 export type RelayClientFrame =
   | { type: 'setup'; callSid: string; customParameters: { sessionId: string } }
-  | { type: 'prompt'; voicePrompt: string; lang: Language; last: true }
+  | { type: 'prompt'; voicePrompt: string; lang: Language; last: boolean }
   | { type: 'dtmf'; digit: DtmfKey }
-  | { type: 'interrupt'; utteranceUntilInterrupt: string; durationUntilInterruptMs: number };
+  | { type: 'interrupt'; utteranceUntilInterrupt: string; durationUntilInterruptMs: number }
+  | { type: 'error'; code: number; description: string }
+  | { type: 'info'; event: 'silence_timeout' };
 
 export interface Rollback {
   turnId: number;
@@ -277,4 +280,5 @@ export interface Rollback {
 export type ConsoleMessage =
   | { type: 'state'; sessionId: string; snapshot: Snapshot }
   | { type: 'protocol'; sessionId: string; event: ProtocolEvent }
+  | { type: 'partial'; sessionId: string; text: string }
   | { type: 'rollback'; sessionId: string; rollback: Rollback | null; interruptionCount: number };

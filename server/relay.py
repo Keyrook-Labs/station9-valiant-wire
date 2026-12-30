@@ -3,12 +3,14 @@
 import asyncio
 import json
 import logging
+import os
 import re
 import secrets
 import unicodedata
 from collections import defaultdict
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
+from math import isfinite
 from time import monotonic, perf_counter
 
 import anyio
@@ -18,7 +20,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from . import llm, story
 from .audit import case_ref
 from .db import Database
-from .redaction import REDACTED, NumberHold, redact
+from .redaction import REDACTED, NumberHold, redact, redact_partial
 from .telemetry import VoiceLatencyTracker
 from .twilio_security import is_e164
 
@@ -29,6 +31,18 @@ SIM_PREFIX = "SIM-"
 SIM_ID = re.compile(r"SIM-[A-Za-z0-9_+\-]{1,124}\Z")
 MAX_FRAME_BYTES = 32_768
 MAX_PROMPT_CHARS = 4_000
+DEFAULT_SILENCE_REPROMPT_SEC = 16.0
+MAX_SILENCE_REPROMPTS = 2
+SILENCE_CHECK_INS = {
+    "0": "Station Nine—still on the line? Ask about the 21:14 radar gap or Bergen manifest, or press 1, 2, or 3 to patch an extension.",
+    "1": "Moreau here in the archive—are you still on the line? Ask for the French cable or the Tape Four register.",
+    "2": "Lind here—if you have a question about Pier Two, ask it. I have engines to watch.",
+    "3": "Station Nine tape vault standing by. Key the four-digit clearance code, or press pound then an extension.",
+}
+MOREAU_CHECK_IN_FR = (
+    "Allô ? Ici Moreau aux archives—vous êtes toujours sur la ligne ? "
+    "Demandez le câble français ou le registre de la bande quatre."
+)
 # Console feeds: real phone calls, and (for an operator) every call, the browser simulator included.
 PSTN_CHANNEL = "live"
 ALL_CHANNEL = "live:all"
@@ -195,6 +209,7 @@ async def serve_console(socket: WebSocket, db: Database, hub: ConsoleLiveHub, ch
         while True:
             message = await queue.get()
             if message["type"] == "resync":
+                await send(dict(type="partial", sessionId=message["sessionId"], text=""))
                 message = state_message(message["sessionId"])
             await send(message)
 
@@ -249,6 +264,7 @@ class AssistantTurn:
     # What this line put on the case, which a cut before the fact takes back.
     filed: list[tuple[str, str]] = field(default_factory=list)
     admitted: bool = False
+    silence_reprompt: bool = False
     # When the voice should start and finish this line, for cuts Twilio does not report.
     starts: float = 0.0
     ends: float = 0.0
@@ -275,6 +291,16 @@ class RelaySession:
         self.audio_clock = 0.0
         self.last_error_recovery_at = -1e9
         self.consecutive_error_recoveries = 0
+        self.partial_on_wire = False
+        self.last_caller_activity = monotonic()
+        self.consecutive_silence_reprompts = 0
+        self.silence_changed = asyncio.Event()
+        self.silence_task: asyncio.Task | None = None
+        try:
+            interval = float(os.getenv("SWITCHBOARD_SILENCE_REPROMPT_SEC", str(DEFAULT_SILENCE_REPROMPT_SEC)))
+        except ValueError:
+            interval = DEFAULT_SILENCE_REPROMPT_SEC
+        self.silence_interval = interval if isfinite(interval) and interval >= 0 else DEFAULT_SILENCE_REPROMPT_SEC
 
     def broadcast(self) -> None:
         self.hub.publish(self.caller_hash, "state", snapshot=snapshot(self.db, self.hub, self.caller_hash))
@@ -334,6 +360,8 @@ class RelaySession:
         if not turn.text:
             turn.starts = max(monotonic(), self.audio_clock)
         event = await self.send({"type": "text", "token": chunk, "last": False})
+        if turn.silence_reprompt and not turn.tokens:
+            self.hub.telemetry[self.caller_hash].record_silence_reprompt()
         turn.tokens.append((event["id"], chunk))
         turn.text += chunk
         turn.ends = self.audio_clock = turn.starts + len(turn.text) / SPEECH_RATE
@@ -348,7 +376,7 @@ class RelaySession:
                 await self.play(str(action.value))
         extension = self.state["activeExtension"]
         language = self.state["currentLanguage"]
-        turn = AssistantTurn(extension, language)
+        turn = AssistantTurn(extension, language, silence_reprompt=via == "idle_reprompt")
         self.assistant_turns.append(turn)
         if len(self.assistant_turns) > 20:
             self.assistant_turns.pop(0)
@@ -392,9 +420,12 @@ class RelaySession:
                     self.persist_state()
             self.broadcast()
         await self.send({"type": "text", "token": "", "last": True})
+        self.audio_clock = max(self.audio_clock, monotonic())
 
     def start_generation(self, coroutine) -> None:
         self.generation = asyncio.create_task(coroutine)
+        self.silence_changed.set()
+        self.generation.add_done_callback(lambda _: self.silence_changed.set())
 
     async def stop_generation(self) -> None:
         task, self.generation = self.generation, None
@@ -402,6 +433,46 @@ class RelaySession:
             task.cancel()
             with suppress(asyncio.CancelledError, WebSocketDisconnect, OSError):
                 await task
+
+    def clear_partial(self) -> None:
+        if self.partial_on_wire:
+            self.partial_on_wire = False
+            self.hub.publish(self.caller_hash, "partial", text="")
+
+    def caller_activity(self, *, finalized: bool) -> None:
+        self.last_caller_activity = monotonic()
+        if finalized:
+            self.consecutive_silence_reprompts = 0
+            self.clear_partial()
+        self.silence_changed.set()
+
+    def generating(self) -> bool:
+        return self.generation is not None and not self.generation.done()
+
+    def idle_reprompt(self) -> None:
+        if self.generating() or self.consecutive_silence_reprompts >= MAX_SILENCE_REPROMPTS:
+            return
+        extension = self.state["activeExtension"]
+        line = (MOREAU_CHECK_IN_FR if extension == "1" and self.state["currentLanguage"] == "fr-FR"
+                else SILENCE_CHECK_INS[extension])
+        self.consecutive_silence_reprompts += 1
+        self.start_generation(self.speak(story.Reply(line, scripted=True), via="idle_reprompt"))
+
+    async def watch_silence(self) -> None:
+        while True:
+            self.silence_changed.clear()
+            if self.generating() or self.consecutive_silence_reprompts >= MAX_SILENCE_REPROMPTS:
+                await self.silence_changed.wait()
+                continue
+            # TTS is queued ahead of playback. Give the caller the full interval after it ends.
+            deadline = max(self.last_caller_activity, self.audio_clock) + self.silence_interval
+            try:
+                async with asyncio.timeout(max(0.0, deadline - monotonic())):
+                    await self.silence_changed.wait()
+            except TimeoutError:
+                current_deadline = max(self.last_caller_activity, self.audio_clock) + self.silence_interval
+                if not self.silence_changed.is_set() and monotonic() >= current_deadline - 0.005:
+                    self.idle_reprompt()
 
     def withhold(self, turn: AssistantTurn) -> None:
         """Takes back whatever this line filed that its heard words do not state."""
@@ -506,6 +577,8 @@ class RelaySession:
         self.db.log_case(caller_hash, self.state["callCount"], "patch", "0", "setup")
         self.broadcast()
         self.start_generation(self.open_call())
+        if self.silence_interval:
+            self.silence_task = asyncio.create_task(self.watch_silence(), name="station9-silence")
         return True
 
     async def open_call(self) -> None:
@@ -533,7 +606,7 @@ class RelaySession:
             for turn in lines[lines.index(target) + 1:]:
                 if turn.tail is None:
                     frames += self.cut(turn, 0)
-            if target.extension == "2":
+            if target.extension == "2" and not target.silence_reprompt:
                 self.viktor_interrupted = True
                 self.file((story.Action("adjust_suspicion", 20),), via="barge_in", turn_id=target.row_id)
         else:
@@ -588,22 +661,32 @@ class RelaySession:
         kind = frame["type"]
         if self.caller_hash is None:
             return kind == "setup" and await self.setup(frame)
+        if kind in ("dtmf", "interrupt") or (kind == "prompt" and frame.get("last") is not False):
+            self.caller_activity(finalized=True)
         if kind == "interrupt":
             await self.interrupt(frame)
             return True
         if kind == "prompt":
             prompt = frame.get("voicePrompt")
-            if frame.get("last") is not False and isinstance(prompt, str) and prompt.strip():
+            if frame.get("last") is False:
+                if isinstance(prompt, str):
+                    self.caller_activity(finalized=False)
+                    safe_text = redact_partial(prompt)[:MAX_PROMPT_CHARS].strip()
+                    self.partial_on_wire = bool(safe_text)
+                    self.hub.publish(self.caller_hash, "partial", text=safe_text)
+                return True
+            if isinstance(prompt, str) and prompt.strip():
                 self.consecutive_error_recoveries = 0
                 started = perf_counter()
                 await self.stop_generation()
                 lang = frame.get("lang", "")
                 lang = {"en": "en-US", "fr": "fr-FR"}.get(lang, lang) if isinstance(lang, str) else ""
                 lang = lang if lang in ("en-US", "fr-FR") else ""
+                safe_prompt = redact(prompt)[:MAX_PROMPT_CHARS]
                 prompt = prompt[:MAX_PROMPT_CHARS]
-                self.log_frame("inbound", {"type": kind, "voicePrompt": prompt, "lang": lang, "last": True})
+                self.log_frame("inbound", {"type": kind, "voicePrompt": safe_prompt, "lang": lang, "last": True})
                 extension = self.state["activeExtension"]
-                said = self.append_turn("user", extension, prompt, lang or self.state["currentLanguage"])
+                said = self.append_turn("user", extension, safe_prompt, lang or self.state["currentLanguage"])
                 target = story.transfer_target(prompt)
                 if target is not None:
                     await self.patch(target, via="voice")
@@ -664,6 +747,9 @@ class RelaySession:
                         line = "Station Nine, Maren here—sea static broke you up on the trunk. Repeat that, or press 1, 2, or 3 to patch an extension."
                     self.start_generation(self.speak(story.Reply(line, scripted=True), via="error_recovery"))
                     self.broadcast()
+            elif frame.get("event") == "silence_timeout":
+                if self.socket.scope["path"] == "/ws/sim":
+                    self.idle_reprompt()
             else:
                 self.log_frame("inbound", frame)
         return True
@@ -700,9 +786,14 @@ class RelaySession:
         finally:
             try:
                 with anyio.CancelScope(shield=True):
+                    if self.silence_task:
+                        self.silence_task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await self.silence_task
                     await self.stop_generation()
             finally:
                 if self.caller_hash is not None:
+                    self.clear_partial()
                     # A hang-up mid-sentence: the rest of the line was never heard.
                     if self.twilio and self.cut_unplayed()[0]:
                         self.persist_state()

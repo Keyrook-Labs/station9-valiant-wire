@@ -26,6 +26,7 @@ describe('voice link waterfall telemetry', () => {
       ttft: { count: 3, lastMs: 21, avgMs: 18, p50Ms: 19, p95Ms: 21 },
       turn: { count: 3, lastMs: 74, avgMs: 68, p50Ms: 66, p95Ms: 74 },
       bargeInCutover: { count: 1, lastMs: 1.4, avgMs: 1.4, p50Ms: 1.4, p95Ms: 1.4 },
+      silenceReprompts: 2,
     };
 
     const wf = voiceWaterfall(snap.transcripts, snap.latency);
@@ -36,6 +37,8 @@ describe('voice link waterfall telemetry', () => {
       onClose: () => undefined,
     }));
     expect(html).toContain('Voice link waterfall');
+    expect(html).toContain('· 2 check-ins');
+    expect(html).toContain('id="sim-silence-nudge"');
     expect(html).toContain('p50 19 · p95 21');
     expect(html).toContain('66 ms');
     expect(html).toContain('cut 1.4 ms');

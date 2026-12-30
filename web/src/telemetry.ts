@@ -18,6 +18,7 @@ export interface RelayTelemetry {
   /** Every key the caller pressed, in order. */
   dtmfKeys: string;
   errorRecoveries?: number;
+  silenceReprompts: number;
   signature: Signature;
 }
 
@@ -78,7 +79,9 @@ export function voiceWaterfall(
  * Readouts for the Protocol Inspector. DTMF, language and signature come from the relay frames;
  * latency and rolled-back text come from the replies the server saved from those frames.
  */
-export function relayTelemetry(events: readonly ProtocolEvent[], turns: readonly TranscriptTurn[]): RelayTelemetry {
+export function relayTelemetry(
+  events: readonly ProtocolEvent[], turns: readonly TranscriptTurn[], latency?: Latency | null,
+): RelayTelemetry {
   const latencies = turns.flatMap((turn) => (turn.latency_ms === null ? [] : [turn.latency_ms]));
   const cuts = turns.filter((turn) => turn.cut && turn.unheard_chars > 0);
   let language: Language = 'en-US';
@@ -121,6 +124,7 @@ export function relayTelemetry(events: readonly ProtocolEvent[], turns: readonly
     lastSwitch,
     dtmfKeys,
     errorRecoveries,
+    silenceReprompts: latency?.silenceReprompts ?? 0,
     signature,
   };
 }

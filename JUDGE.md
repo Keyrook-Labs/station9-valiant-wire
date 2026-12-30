@@ -1,4 +1,4 @@
-# Judge Fast-Path — Station 9: Valiant Wire (`v2.0.0`)
+# Judge Fast-Path — Station 9: Valiant Wire (`v2.1.0`)
 
 **Track:** Twilio Voice AI Hackathon — Track 2: The Voice-First NPC  
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)  
@@ -19,8 +19,9 @@ Open **`http://127.0.0.1:8091/?demo=1`** (or click **Guided Replay** in the top 
 3. **Inspect Live Voice Latency & Barge-In Cutover:** Click **Protocol Inspector** to view:
    - `TTFT` (`Last`, `Avg`, `p50` / `p95`), full `TURN` duration, and `CUT` (server barge-in cutover latency) in the **Voice Link Waterfall** gauge.
    - Live raw ConversationRelay frames (`setup`, `prompt`, `interrupt`, `language`, `dtmf`, `text`, `play`) with HMAC signature verification badge.
-   - **Export Wire Log (.json)** (`station9.audit/v1`, redacted, including full `latency` breakdown and `errorRecoveries`).
+   - **Export Wire Log (.json)** (`station9.audit/v1`, redacted, including the full `latency` breakdown, `errorRecoveries`, and `silenceReprompts`).
    - **Test Line Glitch:** Click **Test Line Glitch** inside the Protocol Inspector during a live simulated call to send an authentic Twilio `{"type":"error","code":64101}` frame and hear the active 1987 switchboard character (Maren / Dr. Moreau EN or FR / Viktor / Vault) deliver an in-character static recovery with anti-storm throttling.
+   - Click **Test Silence Nudge** between turns on a simulated call. The current extension checks in and the waterfall count advances. For the live teletype preview, hold **Hold to Talk** in a speech-recognition browser and speak.
 4. **Declassified Dossier & Spoiler-Safe Brief:** Click **Case Dossier** → **Print A4 Dossier** or **Export Case Brief (.md)**.
 5. **Jump Directly to Any Moment:** Click **Rebuttal**, **Cross-Exam**, or **Vault Opened** on the case beat rail to wind a fresh session straight to that beat and take over live.
 
@@ -43,5 +44,5 @@ Verifies Twilio HMAC-SHA1 signature enforcement, `/ws/relay` + `/twiml/voice` HT
 cd web && npm run typecheck && npm test && npm run build && npm audit --omit=dev
 ```
 
-- **Backend:** `158` pytest tests (TwiML, HMAC-SHA1 HTTP+WS, heard-only rollback, cross-examination, vault clearance, pre-storage Unicode redaction, PSTN-only live pinning, `VoiceLatencyTracker` percentiles, secret-free `/api/preflight`, `station9.audit/v1`).
-- **Frontend:** `153` Vitest tests (`tsc --noEmit` strict, `vite build`, `0` production npm vulnerabilities).
+- **Backend** ran `165` pytest tests, including volatile partial redaction, bilingual silence check-ins, heard-only rollback, and the wire audit.
+- **Frontend** ran `154` Vitest tests and passed TypeScript and the Vite build. The production npm audit found zero vulnerabilities.

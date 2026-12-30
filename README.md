@@ -6,8 +6,8 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-312%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.0.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-319%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.1.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
@@ -48,6 +48,13 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 ### Watch a live phone call
 
 Open the console and press **Watch call** beside the number (or **Protocol Inspector → Watch Twilio calls → Watch**). No key is needed. The feed carries real phone calls only, never browser simulator or Voice SDK ones, read-only and masked: an opaque `live-…` id stands in for the caller, and CallSids and numbers are redacted. The first call to attach is pinned (**Pinned to Call 3F9A**), so another visitor's Guided Replay or call cannot take over your screen. **Switch** moves between live calls, **Unpin** returns to your own case, and **Copy link** gives a `?session=…` link to the pinned call. Set `PUBLIC_LIVE_VIEW=false` to turn keyless viewing off.
+
+### What's new in v2.1
+
+- **Live wire teletype.** Interim speech streams in the intercept status line with phone numbers, email addresses, URLs, and credentials masked. The preview stays out of SQLite, the transcript, and evidence.
+- **In-character silence check-ins.** The active extension checks in after 16 seconds of silence following playback, with a limit of two until the caller speaks, dials, or cuts in. Set `SWITCHBOARD_SILENCE_REPROMPT_SEC=0` to disable automatic check-ins. In a simulated call, use **Protocol Inspector → Test Silence Nudge** between turns. The waterfall and the wire audit report the check-in count.
+
+![Station 9 v2.1.0 Protocol Inspector after clicking Test Silence Nudge: Maren Solberg in-character North Sea silence check-in printed on wire intercept with 1 check-in in Voice link waterfall](docs/screenshot-silence-nudge.png)
 
 ### What's new in v2.0
 
@@ -167,11 +174,11 @@ Follow [`docs/DEPLOY_TWILIO.md`](docs/DEPLOY_TWILIO.md) for the number, webhook,
 ## Running Tests
 
 ```bash
-# Backend: 158 tests (TwiML, HMAC-SHA1 HTTP+WS signatures, heard-only provenance and barge-in rollback, the cross-examination and vault clearance, phone-number and SID redaction before storage and broadcast, the PSTN-only live feed and read-only views, bilingual frames, DTMF vault, SQLite persistence, anti-fraud, guided replay script, clue-to-wire patterns, safe digit provenance, audit schema, VoiceLatencyTracker percentiles, secret-free /api/preflight, SIM- id isolation and attempted hijacks of a live signed call)
-.venv/bin/pytest -v
+# Backend
+.venv/bin/pytest -q
 
-# Frontend: TypeScript strict check + 153 Vitest tests (unheard words kept out of every view, session pinning, cross-examination panel, ITU-T DTMF, interrupt slicing, ConversationRelay parser, tape deck/VU, foley gating, chart callout collisions, guided replay, clue lookup, timeline conflict, relay telemetry & voice link waterfall, lock proofs, incident dossier, beat stepper, wire log export, keyboard router, case brief spoilers, redaction and Markdown escaping)
-cd web && npm run typecheck && npm test
+# Frontend
+cd web && npm run typecheck && npm test && npm run build && npm audit --omit=dev
 ```
 
 ---
