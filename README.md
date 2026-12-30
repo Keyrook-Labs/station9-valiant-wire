@@ -7,7 +7,7 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
 [![Tests](https://img.shields.io/badge/Tests-319%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.2.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.3.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
@@ -48,6 +48,11 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 ### Watch a live phone call
 
 Open the console and press **Watch call** beside the number (or **Protocol Inspector → Watch Twilio calls → Watch**). No key is needed. The feed carries real phone calls only, never browser simulator or Voice SDK ones, read-only and masked: an opaque `live-…` id stands in for the caller, and CallSids and numbers are redacted. The first call to attach is pinned (**Pinned to Call 3F9A**), so another visitor's Guided Replay or call cannot take over your screen. **Switch** moves between live calls, **Unpin** returns to your own case, and **Copy link** gives a `?session=…` link to the pinned call. Set `PUBLIC_LIVE_VIEW=false` to turn keyless viewing off.
+
+### What's new in v2.3
+
+- **Multi-Provider LLM Parity (`anthropic`, `openai`, `gemini`, `LLM_PROVIDER=auto`).** Supports Anthropic, OpenAI, and **Google Gemini (`gemini-2.5-flash` via `GEMINI_API_KEY`, including thinking-part filtering)** with automatic key detection (`LLM_PROVIDER=auto`), zero-key deterministic `mock` fallback, and full `AIza...` / Bearer / Twilio SID redaction.
+- **Bespoke 1987 Maritime Switchboard Architecture Diagram & `Hide tokens` Filter.** Committed `1600×900` architecture diagram (`docs/architecture-diagram.png`) and 1-click `Hide tokens` frame filter inside Protocol Inspector.
 
 ### What's new in v2.2
 
