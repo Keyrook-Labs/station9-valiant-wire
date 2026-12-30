@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AUDIT_SCHEMA, auditFileName, auditIntegrityTag, downloadJson, exportWireLog, exportWireLogDetailed } from './auditExport';
+import { canonicalAuditJson, sha256Hex } from './auditSeal';
 import { caseSnapshot } from './caseFixture';
 import { ProtocolDrawer } from './components/ProtocolDrawer';
 import { api } from './relayClient';
@@ -45,15 +46,21 @@ describe('wire log export', () => {
     expect(text).toContain(`\n  "schema": "${AUDIT_SCHEMA}",\n`);
   });
 
-  it('extracts the truncated SHA-256 seal tag when integrity metadata is present', async () => {
-    const sha = '9a8b7c6d' + 'e'.repeat(56);
+  it('verifies a genuine SHA-256 seal client-side and flags 1-byte tampering', async () => {
+    const sha = await sha256Hex(canonicalAuditJson(JSON.stringify(AUDIT)));
     const sealed = { ...AUDIT, integrity: { algorithm: 'SHA-256' as const, canonicalSha256: sha } };
     expect(auditIntegrityTag(AUDIT)).toBe('');
-    expect(auditIntegrityTag(sealed)).toBe('SHA-256 9a8b7c6d…');
+    expect(auditIntegrityTag(sealed)).toBe(`SHA-256 ${sha.slice(0, 8)}…`);
     const save = vi.fn();
     await expect(exportWireLogDetailed('abc', { fetchAudit: async () => sealed, save })).resolves.toEqual({
       filename: NAME,
-      integrityTag: 'SHA-256 9a8b7c6d…',
+      integrityTag: `SHA-256 ${sha.slice(0, 8)}… ✓`,
+    });
+
+    const tampered = { ...sealed, case: { ...sealed.case, ref: 'case-tampered' } } as unknown as AuditLog;
+    await expect(exportWireLogDetailed('abc', { fetchAudit: async () => tampered, save })).resolves.toEqual({
+      filename: 'station9-wire-log-case-tampered-20261229T051042Z.json',
+      integrityTag: `SHA-256 ${sha.slice(0, 8)}… SEAL MISMATCH`,
     });
   });
 

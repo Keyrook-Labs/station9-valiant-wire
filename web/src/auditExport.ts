@@ -1,5 +1,6 @@
 /** Saves the server's redacted case audit (station9.audit/v1) as a .json file. */
 import { api } from './relayClient';
+import { verifyAuditSeal } from './auditSeal';
 import type { AuditLog } from './types';
 
 export const AUDIT_SCHEMA = 'station9.audit/v1';
@@ -32,13 +33,42 @@ export function auditIntegrityTag(audit: Pick<AuditLog, 'integrity'> | null | un
   return typeof digest === 'string' && /^[0-9a-f]{64}$/i.test(digest) ? `SHA-256 ${digest.slice(0, 8)}…` : '';
 }
 
-/** Fetches the audit for a case and downloads it. Resolves to filename + optional integrity seal tag. */
-export async function exportWireLogDetailed(caseId: string, { fetchAudit = api.audit, save = downloadJson } = {}) {
-  const audit = await fetchAudit(caseId);
+/** Fetches the audit for a case, verifies its SHA-256 seal client-side, and downloads it. */
+export async function exportWireLogDetailed(
+  caseId: string,
+  { fetchAudit, save = downloadJson }: { fetchAudit?: typeof api.audit; save?: typeof downloadJson } = {},
+) {
+  let audit: AuditLog;
+  let rawText: string;
+  if (fetchAudit) {
+    audit = await fetchAudit(caseId);
+    rawText = `${JSON.stringify(audit, null, 2)}\n`;
+  } else {
+    const res = await fetch(`/api/cases/${encodeURIComponent(caseId)}/audit`);
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const err = (await res.json()) as { detail?: string };
+        if (err.detail) detail = err.detail;
+      } catch {
+        /* ignore non-json error */
+      }
+      throw new Error(detail);
+    }
+    rawText = await res.text();
+    audit = JSON.parse(rawText) as AuditLog;
+  }
   if (audit?.schema !== AUDIT_SCHEMA) throw new Error('The server did not return a Station 9 audit.');
+  const seal = await verifyAuditSeal(rawText);
   const name = auditFileName(audit);
-  save(name, `${JSON.stringify(audit, null, 2)}\n`);
-  return { filename: name, integrityTag: auditIntegrityTag(audit) };
+  save(name, rawText);
+  const integrityTag =
+    seal.status === 'unsealed' || !seal.sha256
+      ? ''
+      : seal.status === 'verified'
+        ? `SHA-256 ${seal.sha256.slice(0, 8)}… ✓`
+        : `SHA-256 ${seal.sha256.slice(0, 8)}… SEAL MISMATCH`;
+  return { filename: name, integrityTag };
 }
 
 /** Fetches the audit for a case and downloads it. Resolves to the file name. */
