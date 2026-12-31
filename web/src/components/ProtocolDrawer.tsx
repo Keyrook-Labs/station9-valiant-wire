@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { exportWireLogDetailed } from '../auditExport';
+import { formatSealCheckMessage, verifyAuditSeal } from '../auditSeal';
 import {
   formatLatencyMs, relayTelemetry, voiceWaterfall, type RelayTelemetry, type Signature, type VoiceWaterfall,
 } from '../telemetry';
@@ -128,6 +129,7 @@ function Telemetry({ readings, waterfall, provider }: {
 function WireLogExport({ caseId }: { caseId: string | null }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ error: boolean; text: string } | null>(null);
+  const verifyRef = useRef<HTMLInputElement | null>(null);
 
   const save = async (id: string) => {
     setBusy(true);
@@ -142,12 +144,29 @@ function WireLogExport({ caseId }: { caseId: string | null }) {
     }
   };
 
+  const onVerifyFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const seal = await verifyAuditSeal(await file.text());
+      setResult({ error: seal.status !== 'verified', text: formatSealCheckMessage(file.name, seal) });
+    } catch (error) {
+      setResult({ error: true, text: `Verification failed. ${(error as Error).message}` });
+    }
+  };
+
   return (
     <>
       <button type="button" className="key-button" disabled={!caseId || busy} onClick={() => caseId && void save(caseId)}
         title="This case as station9.audit/v1 JSON, with phone numbers and credentials masked">
         Export Wire Log (.json)
       </button>
+      <button type="button" id="verify-audit-seal" className="key-button" onClick={() => verifyRef.current?.click()}
+        title="Verify any exported Station 9 audit JSON offline via WebCrypto SHA-256">
+        Verify Seal
+      </button>
+      <input ref={verifyRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={(e) => void onVerifyFile(e)} />
       <p className={`export-status mono${result?.error ? ' error' : ''}`} role="status">{result?.text}</p>
     </>
   );

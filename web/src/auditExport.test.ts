@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AUDIT_SCHEMA, auditFileName, auditIntegrityTag, downloadJson, exportWireLog, exportWireLogDetailed } from './auditExport';
-import { canonicalAuditJson, sha256Hex } from './auditSeal';
+import { canonicalAuditJson, formatSealCheckMessage, sha256Hex, verifyAuditSeal } from './auditSeal';
 import { caseSnapshot } from './caseFixture';
 import { ProtocolDrawer } from './components/ProtocolDrawer';
 import { api } from './relayClient';
@@ -62,6 +62,14 @@ describe('wire log export', () => {
       filename: 'station9-wire-log-case-tampered-20261229T051042Z.json',
       integrityTag: `SHA-256 ${sha.slice(0, 8)}… SEAL MISMATCH`,
     });
+
+    const okSeal = await verifyAuditSeal(JSON.stringify(sealed));
+    expect(okSeal.status).toBe('verified');
+    expect(formatSealCheckMessage(NAME, okSeal)).toContain('✓ (0 bytes tampered)');
+    const badSeal = await verifyAuditSeal(JSON.stringify(tampered));
+    expect(badSeal.status).toBe('mismatch');
+    expect(badSeal.actual).toMatch(/^[0-9a-f]{64}$/);
+    expect(formatSealCheckMessage(NAME, badSeal)).toContain('TAMPER DETECTED');
   });
 
   it('saves nothing when the request fails or the answer is not an audit', async () => {
