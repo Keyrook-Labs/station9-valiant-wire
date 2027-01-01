@@ -137,7 +137,15 @@ export function InterceptTranscript({ turns, live, partialPrompt, rail, focusCut
             ZCZC STN9 VALIANT/INTERCEPT · NORTH SEA WATCH · PRIORITY ROUTINE
           </p>
           {turns.length === 0 && !streaming && (
-            <p className="empty">No traffic on this line yet. Pick up the handset to open the Valiant file.</p>
+            <>
+              <p className="empty">No traffic on this line yet. Pick up the handset to open the Valiant file.</p>
+              <dl className="telex-watch mono" aria-label="Station 9 watch extensions">
+                <div><dt>EXT 0 · MAREN</dt><dd>Night switchboard operator · radar blackout log &amp; Bergen manifest</dd></div>
+                <div><dt>EXT 1 · MOREAU</dt><dd>Harbour master (EN / FR bilingual) · unlisted cargo crate &amp; cable</dd></div>
+                <div><dt>EXT 2 · VIKTOR</dt><dd>Lighthouse watchkeeper · beacon log &amp; Tape 4 backup reel</dd></div>
+                <div><dt>EXT 3 · VAULT</dt><dd>4-digit DTMF clearance lock · patch cord after 4/4 proofs</dd></div>
+              </dl>
+            </>
           )}
           <ol>
             {turns.map((turn, index) => (

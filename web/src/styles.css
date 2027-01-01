@@ -460,7 +460,14 @@ button.jack-plate:hover { background-color: #45413c; filter: brightness(1.08); }
 }
 .telex-header::before { left: -9px; }
 .telex-header::after { right: -9px; }
-.empty { color: var(--paper-muted); padding: 14px 0; font: italic 16px var(--archive); }
+.empty { color: var(--paper-muted); padding: 14px 0 8px; font: italic 16px var(--archive); }
+.telex-watch {
+  margin: 4px 0 12px; padding: 10px 0 0; border-top: 1px dashed rgba(38, 31, 22, 0.25);
+  display: grid; gap: 6px; font-size: 11px; color: var(--paper-muted);
+}
+.telex-watch > div { display: grid; grid-template-columns: 122px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.telex-watch dt { color: var(--paper-ink); font-weight: 600; letter-spacing: 0.06em; }
+.telex-watch dd { margin: 0; }
 .turn { position: relative; isolation: isolate; padding: 8px 0 9px; border-bottom: 1px dashed rgba(38, 31, 22, 0.2); }
 .turn header {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
