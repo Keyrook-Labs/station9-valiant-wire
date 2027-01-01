@@ -413,6 +413,11 @@ class RelaySession:
             # A clue is filed once its line is on the transcript, and before the end marker goes out
             # so readers can immediately fetch final state. A cancelled reply files nothing.
             if completed:
+                # A model can omit a fact even on a clean stream finish. Use the same
+                # evidence threshold as a barge-in, independently for each clue.
+                if modelled:
+                    actions = tuple(action for action in actions
+                                    if action.kind != "unlock_clue" or story.heard(action.value, turn.text))
                 turn.filed = self.file(actions, via=via, turn_id=turn.row_id)
                 if any(action.kind == "admit" for action in actions):
                     turn.admitted = True
@@ -718,11 +723,14 @@ class RelaySession:
                 await self.dtmf(digit)
         elif kind in ("error", "info"):
             if kind == "error":
-                raw_desc = str(frame.get("description") or "line static")
-                safe_desc = re.sub(r"https?://\S+|\+?[0-9]{7,15}|(?:AC|CA|VX|SK)[0-9a-fA-F]{24,}", "[redacted]", raw_desc)[:120]
+                # Mask the full description before clipping it, including partial SIDs
+                # and digit runs embedded in provider diagnostics.
+                description = redact(str(frame.get("description") or "line static"))
+                safe_desc = re.sub(r"https?://\S+|\+?[0-9]{7,15}|(?:AC|CA|VX|SK)[0-9a-fA-F]{24,}",
+                                   REDACTED, description)[:120]
                 safe_code = frame.get("code") if isinstance(frame.get("code"), int) else None
                 self.log_frame("inbound", {"type": "error", "code": safe_code, "description": safe_desc})
-                LOG.warning("Conversation Relay reported an error frame: %s", safe_desc)
+                LOG.warning("Conversation Relay reported an error frame")
                 now_mono = monotonic()
                 can_recover = (
                     (now_mono - self.last_error_recovery_at) >= 3.0

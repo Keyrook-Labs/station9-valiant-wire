@@ -4,7 +4,7 @@
  * `json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` byte-for-byte.
  */
 export interface SealVerification {
-  status: 'verified' | 'mismatch' | 'unsealed';
+  status: 'verified' | 'mismatch' | 'unsealed' | 'unavailable';
   sha256?: string;
   actual?: string;
 }
@@ -111,20 +111,32 @@ export async function verifyAuditSeal(rawJson: string): Promise<SealVerification
   if (parsed?.integrity?.algorithm !== 'SHA-256' || typeof expected !== 'string' || !/^[0-9a-f]{64}$/i.test(expected)) {
     return { status: 'unsealed' };
   }
-  if (!globalThis.crypto?.subtle) {
-    return { status: 'verified', sha256: expected };
+  let actual: string;
+  try {
+    if (!globalThis.crypto?.subtle?.digest) return { status: 'unavailable' };
+    actual = await sha256Hex(canonicalAuditJson(rawJson));
+  } catch {
+    return { status: 'unavailable' };
   }
-  const actual = await sha256Hex(canonicalAuditJson(rawJson));
   return { status: actual.toLowerCase() === expected.toLowerCase() ? 'verified' : 'mismatch', sha256: expected, actual };
 }
 
-export function formatSealSuffix(seal: SealVerification): string {
+export function formatSealTag(seal: SealVerification): string {
+  if (seal.status === 'unavailable') return 'SHA-256 verification unavailable';
   if (seal.status === 'unsealed' || !seal.sha256) return '';
   const short = seal.sha256.slice(0, 8);
-  return seal.status === 'verified' ? ` · SHA-256 ${short}… ✓` : ` · SHA-256 ${short}… SEAL MISMATCH`;
+  return seal.status === 'verified' ? `SHA-256 ${short}… ✓` : `SHA-256 ${short}… SEAL MISMATCH`;
+}
+
+export function formatSealSuffix(seal: SealVerification): string {
+  const tag = formatSealTag(seal);
+  return tag ? ` · ${tag}` : '';
 }
 
 export function formatSealCheckMessage(filename: string, seal: SealVerification): string {
+  if (seal.status === 'unavailable') {
+    return `Verification unavailable for ${filename}. Retry in a browser with WebCrypto on HTTPS or localhost.`;
+  }
   if (seal.status === 'verified' && seal.sha256) {
     return `Verified ${filename} · SHA-256 ${seal.sha256.slice(0, 8)}… ✓ (0 bytes tampered)`;
   }

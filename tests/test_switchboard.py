@@ -645,6 +645,22 @@ def test_relay_error_frame_is_logged_without_closing_socket(client):
         assert any(event["frame_type"] == "error" for event in state(client)["protocolEvents"])
 
 
+def test_error_description_is_redacted_before_logging_and_truncation(client, monkeypatch, caplog):
+    key = "fixture-private-console-key"
+    monkeypatch.setenv("CONSOLE_API_KEY", key)
+    description = "Static near operator@example.test, +47 12 34 56 78".ljust(110) + key
+    with client.websocket_connect("/ws/sim") as socket:
+        open_call(socket)
+        socket.send_json({"type": "error", "code": 64101, "description": description})
+        assert "Maren here" in speech(socket)[0]
+    assert "Conversation Relay" in caplog.text
+    payload = next(event["payload"] for event in state(client)["protocolEvents"] if event["frame_type"] == "error")
+    for surface in (caplog.text, stored_bytes(client), payload["description"]):
+        assert "operator@" not in surface and "12 34 56" not in surface and key[:10] not in surface
+    assert payload["description"].startswith("Static near [email], [phone]")
+    assert len(payload["description"]) <= 120
+
+
 def test_reset_clears_state_transcripts_and_protocol_events(client):
     with client.websocket_connect("/ws/relay") as socket:
         open_call(socket)
@@ -785,6 +801,28 @@ def test_unsigned_demo_webhook_does_not_share_configured_pstn_console(client, mo
     response = client.post("/twiml/voice", data={"From": PHONE})
     assert response.status_code == 200
     assert ET.fromstring(response.content).find(".//Parameter") is None
+
+
+def test_completed_model_reply_files_only_the_facts_it_spoke(client, monkeypatch):
+    async def rephrase(client, provider, reply, history, language, character):
+        if "four-ton" in reply.text and "radar" in reply.text:
+            yield "The manifest omits a four-ton crate. "
+            yield "I can't read the radar log."
+        else:
+            yield reply.text
+
+    monkeypatch.setattr(llm, "select_provider", lambda: "openai")
+    monkeypatch.setattr(llm, "remote_chunks", rephrase)
+    with client.websocket_connect("/ws/relay") as socket:
+        open_call(socket)
+        assert "can't read" in hear(socket, "Check the radar and the manifest")
+        saved = state(client)
+        assert saved["clearance"]["operatorLog"] is False
+        assert saved["state"]["unlockedClues"] == ["manifest_weight"]
+        assert set(saved["transcripts"][-1]["establishes"]) == {"manifest_weight"}
+        assert [step["clueId"] for step in audit(client, "investigator")["clueProgression"]] == ["manifest_weight"]
+        assert "twenty-one fourteen" in hear(socket, "Read the radar log again")
+        assert state(client)["clearance"]["operatorLog"] is True
 
 
 def test_new_prompt_replaces_in_flight_generation(client, monkeypatch):

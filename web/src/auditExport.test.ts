@@ -72,6 +72,30 @@ describe('wire log export', () => {
     expect(formatSealCheckMessage(NAME, badSeal)).toContain('TAMPER DETECTED');
   });
 
+  it('matches server.audit.seal_audit for UTF-8 text and the Python numeric token 0.0', async () => {
+    const raw = '{"schema":"station9.audit/v1","wire":{"seconds":0.0},"label":"câble",'
+      + '"integrity":{"algorithm":"SHA-256","canonicalSha256":"86c1e6887a90ca7e4d4cf7f88540ef7440aa12f908f5949f05a6c7a5f1ff8402"}}';
+    expect((await verifyAuditSeal(raw)).status).toBe('verified');
+    expect((await verifyAuditSeal(raw.replace('0.0', '0.1'))).status).toBe('mismatch');
+  });
+
+  it.each([
+    ['missing crypto', undefined],
+    ['missing subtle', {}],
+    ['missing digest', { subtle: {} }],
+    ['rejected digest', { subtle: { digest: async () => { throw new Error('disabled'); } } }],
+  ] as const)('reports unavailable verification on import and export with %s', async (_, crypto) => {
+    vi.stubGlobal('crypto', crypto);
+    const sealed = { ...AUDIT, integrity: { algorithm: 'SHA-256' as const, canonicalSha256: '0'.repeat(64) } };
+    const seal = await verifyAuditSeal(JSON.stringify(sealed));
+    expect(seal.status).toBe('unavailable');
+    expect(formatSealCheckMessage(NAME, seal)).toContain('Verification unavailable');
+    const save = vi.fn();
+    const result = await exportWireLogDetailed('abc', { fetchAudit: async () => sealed, save });
+    expect(result.integrityTag).toBe('SHA-256 verification unavailable');
+    expect(save).toHaveBeenCalledOnce();
+  });
+
   it('saves nothing when the request fails or the answer is not an audit', async () => {
     const save = vi.fn();
     const failing = async () => { throw new Error('Unknown session.'); };

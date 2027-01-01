@@ -1,6 +1,6 @@
 /** Saves the server's redacted case audit (station9.audit/v1) as a .json file. */
 import { api } from './relayClient';
-import { verifyAuditSeal } from './auditSeal';
+import { formatSealTag, verifyAuditSeal } from './auditSeal';
 import type { AuditLog } from './types';
 
 export const AUDIT_SCHEMA = 'station9.audit/v1';
@@ -62,13 +62,7 @@ export async function exportWireLogDetailed(
   const seal = await verifyAuditSeal(rawText);
   const name = auditFileName(audit);
   save(name, rawText);
-  const integrityTag =
-    seal.status === 'unsealed' || !seal.sha256
-      ? ''
-      : seal.status === 'verified'
-        ? `SHA-256 ${seal.sha256.slice(0, 8)}… ✓`
-        : `SHA-256 ${seal.sha256.slice(0, 8)}… SEAL MISMATCH`;
-  return { filename: name, integrityTag };
+  return { filename: name, integrityTag: formatSealTag(seal) };
 }
 
 /** Fetches the audit for a case and downloads it. Resolves to the file name. */
