@@ -45,5 +45,5 @@ Verifies Twilio HMAC-SHA1 signature enforcement, `/ws/relay` + `/twiml/voice` HT
 cd web && npm run typecheck && npm test && npm run build && npm audit --omit=dev
 ```
 
-- **Backend** ran `165` pytest tests, including volatile partial redaction, bilingual silence check-ins, heard-only rollback, and the wire audit.
-- **Frontend** ran `154` Vitest tests and passed TypeScript and the Vite build. The production npm audit found zero vulnerabilities.
+- **Backend** ran `169` pytest tests, including volatile partial redaction, bilingual silence check-ins, heard-only rollback, strict `story.heard()` clue enforcement, and the wire audit.
+- **Frontend** ran `160` Vitest tests (including fail-closed WebCrypto `auditSeal.ts`) and passed TypeScript and the Vite build. The production npm audit found zero vulnerabilities.
