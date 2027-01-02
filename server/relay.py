@@ -533,6 +533,7 @@ class RelaySession:
     async def patch(self, extension: str, *, via: str) -> None:
         self.transfer_armed = False
         self.viktor_interrupted = False
+        self.active_speakers.discard("agentSpeaking")
         previous = self.state["activeExtension"]
         self.state.update(activeExtension=extension, vaultBuffer="")
         self.persist_state()
@@ -766,7 +767,8 @@ class RelaySession:
                     self.active_speakers.discard(speaker)
                     now = monotonic()
                     if speaker == "agentSpeaking":
-                        self.audio_clock = now
+                        if not self.generating():
+                            self.audio_clock = now
                     else:
                         self.last_caller_activity = now
                 self.silence_changed.set()
@@ -775,7 +777,7 @@ class RelaySession:
                 if self.socket.scope["path"] == "/ws/sim":
                     self.idle_reprompt()
             else:
-                self.log_frame("inbound", frame)
+                self.log_frame("inbound", {"type": "info", "ignored": True})
         return True
 
     async def run(self) -> None:

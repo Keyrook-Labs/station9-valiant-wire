@@ -211,3 +211,38 @@ def test_live_speaker_events_pause_silence_and_sync_audio_clock(tmp_path, monkey
             assert monotonic() - started >= 0.13
             assert "Station Nine—still on the line?" in line
 
+
+def test_malformed_info_frames_are_allowlisted_and_patch_clears_stale_agent_speaker(tmp_path, monkeypatch):
+    from server.twilio_security import compute_twilio_signature
+
+    secret = "test-twilio-auth-token-info-allowlist"
+    monkeypatch.setenv("SWITCHBOARD_DB_PATH", str(tmp_path / "station9-info.sqlite"))
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", secret)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://switchboard.example")
+    monkeypatch.setenv("SWITCHBOARD_SILENCE_REPROMPT_SEC", "0.15")
+    monkeypatch.setattr(relay, "CUE_SECONDS", {})
+    monkeypatch.setattr(relay, "SPEECH_RATE", 100_000)
+
+    sig = compute_twilio_signature(secret, "wss://switchboard.example/ws/relay", {})
+    with TestClient(api.create_app()) as live_client:
+        with live_client.websocket_connect("/ws/relay", headers={"X-Twilio-Signature": sig}) as socket:
+            socket.send_json({"type": "setup", "callSid": "CA" + "d8" * 16, "from": "+14155550188"})
+            receive_turn(socket)
+            # Malformed/unexpected info payloads must never leak arbitrary metadata into protocol_events
+            socket.send_json({"type": "info", "name": "agentSpeaking", "value": {"raw": "secret-meta-991"}})
+            socket.send_json({"type": "info", "name": "unknown", "value": "secret-meta-992"})
+            # Stale agentSpeaking="on" cleared cleanly when caller patches to EXT 1
+            socket.send_json({"type": "info", "name": "agentSpeaking", "value": "on"})
+            socket.send_json({"type": "dtmf", "digit": "1"})
+            receive_turn(socket)
+            # Silence check-in on EXT 1 still fires without getting wedged by stale agentSpeaking="on"
+            line = receive_turn(socket)
+            assert "Moreau" in line
+        with live_client.app.state.db.connect() as conn:
+            raw_frames = "\n".join(row["payload_json"] for row in conn.execute("SELECT payload_json FROM protocol_events"))
+        assert "secret-meta-991" not in raw_frames
+        assert "secret-meta-992" not in raw_frames
+        assert '"ignored": true' in raw_frames
+
+

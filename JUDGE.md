@@ -2,7 +2,7 @@
 
 **Track:** Twilio Voice AI Hackathon — Track 2: The Voice-First NPC  
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)  
-**Verified Automated Suite:** `330/330` tests PASS (`170` pytest + `160` Vitest, `0` npm audit CVEs)  
+**Verified Automated Suite:** `331/331` tests PASS (`171` pytest + `160` Vitest, `0` npm audit CVEs)  
 **Zero-Key Local Mode:** Runs completely offline via `LLM_PROVIDER=mock` over the exact Twilio ConversationRelay frame protocol (`/ws/sim`), or live on any telephone / Twilio Voice JS SDK (`/twiml/voice` + `/ws/relay`) with `anthropic`, `openai`, or `gemini-2.5-flash` (`LLM_PROVIDER=auto`).
 
 ---
@@ -45,5 +45,5 @@ Verifies Twilio HMAC-SHA1 signature enforcement, `/ws/relay` + `/twiml/voice` HT
 cd web && npm run typecheck && npm test && npm run build && npm audit --omit=dev
 ```
 
-- **Backend:** `170/170` pytest tests PASS (including `events="speaker-events"` live silence gating & `audio_clock` sync, volatile partial redaction, bilingual silence check-ins, heard-only rollback, strict `story.heard()` clue enforcement, pre-truncation error redaction, and `station9.audit/v1` seal).
+- **Backend:** `171/171` pytest tests PASS (including `events="speaker-events"` live silence gating & `audio_clock` sync, allowlisted `info` frame handling, volatile partial redaction, bilingual silence check-ins, heard-only rollback, strict `story.heard()` clue enforcement, pre-truncation error redaction, and `station9.audit/v1` seal).
 - **Frontend:** `160/160` Vitest tests PASS (including fail-closed WebCrypto `auditSeal.ts`), TypeScript + Vite build PASS, `0` production npm audit vulnerabilities.
