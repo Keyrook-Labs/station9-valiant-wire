@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from urllib.parse import quote
@@ -18,6 +19,24 @@ PROVIDERS = {
     "anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "claude-haiku-4-5"),
     "gemini": ("GEMINI_API_KEY", "GEMINI_MODEL", "gemini-2.5-flash"),
 }
+
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|mailto:)[^)]+\)")
+_MD_HEADING_RE = re.compile(r"(?:^|\n)\s*#{2,6}\s+|\r?\n\s*#\s+|^\s*#\s+(?=[A-ZÀ-Ý])")
+_MD_BULLET_RE = re.compile(r"\r?\n\s*(?:[-*+•]\s+)?")
+_MD_FENCE_RE = re.compile(r"```[a-zA-Z0-9_-]*")
+
+
+def clean_spoken_chunk(chunk: str) -> str:
+    """Strip markdown syntax from streaming LLM chunks while preserving French accents, reel digits, and spacing."""
+    if not chunk:
+        return ""
+    cleaned = _MD_LINK_RE.sub(r"\1", chunk)
+    cleaned = _MD_FENCE_RE.sub("", cleaned)
+    cleaned = _MD_HEADING_RE.sub(lambda m: " " if "\n" in m.group(0) else "", cleaned)
+    cleaned = _MD_BULLET_RE.sub(" ", cleaned)
+    cleaned = cleaned.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
+    cleaned = re.sub(r"(?<!\d)\*|\*(?!\d)", "", cleaned)
+    return re.sub(r" {2,}", " ", cleaned)
 
 
 def select_provider() -> str:
@@ -133,8 +152,11 @@ async def stream_response(reply: Reply, history: list[dict], *, language: str, c
         try:
             async with asyncio.timeout(20), aclosing(remote_chunks(client, provider, reply, history, language, character)) as stream:
                 async for chunk in stream:
+                    cleaned = clean_spoken_chunk(chunk)
+                    if not cleaned or (not started and not cleaned.strip()):
+                        continue
                     started = True
-                    yield chunk
+                    yield cleaned
             if started:
                 yield reply.actions
                 return

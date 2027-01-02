@@ -42,4 +42,4 @@ ENTRYPOINT ["sh", "-c", "if [ \"$(id -u)\" = 0 ]; then chown -R app:app /data &&
 # Keep exactly ONE worker. ConsoleLiveHub (server/relay.py) fans out /ws/relay
 # events to /ws/console subscribers, and tracks active calls, in process memory.
 # A second worker or machine would leave consoles blind to calls held elsewhere.
-CMD ["sh", "-c", "exec uvicorn server.app:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1"]
+CMD ["sh", "-c", "exec uvicorn server.app:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1 --proxy-headers --forwarded-allow-ips='*'"]

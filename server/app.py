@@ -103,19 +103,30 @@ def caller_from_form(db: Database, params: dict[str, list[str]]) -> str | None:
     return db.identity(sid, "twilio-call") if SESSION_ID.fullmatch(sid) else None
 
 
+def voice_runtime_config() -> tuple[str, str, str]:
+    return (
+        os.getenv("TTS_PROVIDER", "").strip() or "Google",
+        os.getenv("TRANSCRIPTION_PROVIDER", "").strip() or "Google",
+        os.getenv("SPEECH_MODEL", "").strip() or "telephony",
+    )
+
+
 def twiml_response(relay_url: str, caller_hash: str | None) -> Response:
+    tts_provider, stt_provider, speech_model = voice_runtime_config()
+    voice_en = os.getenv("TTS_VOICE_0", "").strip() or os.getenv("TTS_VOICE_EN", "").strip() or CHARACTERS["0"]["voice"]
+    voice_fr = os.getenv("TTS_VOICE_1_FR", "").strip() or os.getenv("TTS_VOICE_FR", "").strip() or CHARACTERS["1"]["alternateVoice"]
     root = ET.Element("Response")
     relay = ET.SubElement(ET.SubElement(root, "Connect"), "ConversationRelay", {
         "url": relay_url, "dtmfDetection": "true", "interruptible": "true",
         "reportInputDuringAgentSpeech": "any", "welcomeGreeting": "",
         "partialPrompts": "true", "partialPromptOnHangup": "false", "events": "speaker-events",
-        "ttsProvider": "Google", "voice": CHARACTERS["0"]["voice"], "ttsLanguage": "en-US",
-        "transcriptionProvider": "Google", "transcriptionLanguage": "en-US", "hints": SPEECH_HINTS,
+        "ttsProvider": tts_provider, "voice": voice_en, "ttsLanguage": "en-US",
+        "transcriptionProvider": stt_provider, "transcriptionLanguage": "en-US", "hints": SPEECH_HINTS,
     })
-    ET.SubElement(relay, "Language", code="en-US", ttsProvider="Google",
-                  voice=CHARACTERS["0"]["voice"], transcriptionProvider="Google", speechModel="telephony")
-    ET.SubElement(relay, "Language", code="fr-FR", ttsProvider="Google",
-                  voice=CHARACTERS["1"]["alternateVoice"], transcriptionProvider="Google", speechModel="telephony")
+    ET.SubElement(relay, "Language", code="en-US", ttsProvider=tts_provider,
+                  voice=voice_en, transcriptionProvider=stt_provider, speechModel=speech_model)
+    ET.SubElement(relay, "Language", code="fr-FR", ttsProvider=tts_provider,
+                  voice=voice_fr, transcriptionProvider=stt_provider, speechModel=speech_model)
     if caller_hash:
         ET.SubElement(relay, "Parameter", name="callerSession", value=caller_hash)
     return Response(ET.tostring(root, encoding="utf-8", xml_declaration=True), media_type="application/xml")

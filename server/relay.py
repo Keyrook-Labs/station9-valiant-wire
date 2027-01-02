@@ -351,8 +351,18 @@ class RelaySession:
             return
         frame = {"type": "language", "ttsLanguage": target, "transcriptionLanguage": target}
         if self.twilio:
-            character = story.CHARACTERS[self.state["activeExtension"]]
-            frame.update(ttsProvider="Google", voice=character["alternateVoice"] if target == "fr-FR" else character["voice"])
+            ext = self.state["activeExtension"]
+            character = story.CHARACTERS[ext]
+            tts_provider = os.getenv("TTS_PROVIDER", "").strip() or "Google"
+            if target == "fr-FR":
+                voice = (os.getenv(f"TTS_VOICE_{ext}_FR", "").strip()
+                         or os.getenv("TTS_VOICE_FR", "").strip()
+                         or character["alternateVoice"])
+            else:
+                voice = (os.getenv(f"TTS_VOICE_{ext}", "").strip()
+                         or os.getenv("TTS_VOICE_EN", "").strip()
+                         or character["voice"])
+            frame.update(ttsProvider=tts_provider, voice=voice)
         await self.send(frame)
         story.apply_actions(self.state, (story.Action("switch_language", target),))
         self.persist_state()
