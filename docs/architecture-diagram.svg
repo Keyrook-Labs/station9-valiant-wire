@@ -40,7 +40,7 @@
   <text x="94" y="59" class="title">STATION 9: VALIANT WIRE · 1987 Maritime Switchboard Architecture</text>
   <text x="94" y="80" class="sub" font-size="13">Track 2 NPC · Twilio ConversationRelay · Heard-Only Barge-In Cross-Exam · EN/FR · Persistent Case</text>
   <rect x="1222" y="45" width="314" height="36" rx="6" class="badge-b" />
-  <text x="1379" y="68" text-anchor="middle" class="body">319 TESTS · 5 WAV CUES · HMAC</text>
+  <text x="1379" y="68" text-anchor="middle" class="body">331 TESTS · 5 WAV CUES · HMAC</text>
 
   <!-- Column 1: Detective Caller & Twilio Edge -->
   <rect x="44" y="114" width="320" height="668" rx="12" class="panel" />
@@ -61,7 +61,7 @@
   <text x="80" y="430" class="body">• Google Neural2 (en-US &amp; fr-FR)</text>
   <text x="80" y="450" class="body">• Mid-call language switch frames</text>
   <text x="80" y="470" class="body">• 5 Procedural maritime WAV cues</text>
-  <text x="80" y="490" class="body">• Interim captions (last: false)</text>
+  <text x="80" y="490" class="body">• speaker-events + partialPrompts</text>
   <text x="80" y="528" class="dim">X-Twilio-Signature HMAC-SHA1</text>
 
   <rect x="64" y="578" width="280" height="184" rx="8" class="panel-red" />
@@ -79,9 +79,9 @@
 
   <rect x="444" y="160" width="636" height="106" rx="8" class="panel-brass" />
   <text x="462" y="186" class="h3">ConversationRelay Wire Handler · WSS /ws/relay &amp; /ws/sim</text>
-  <text x="462" y="208" class="body">IN  ▼  setup · prompt (last:false|true) · interrupt · dtmf · error</text>
+  <text x="462" y="208" class="body">IN  ▼  setup · prompt (last:false|true) · interrupt · dtmf · error · info</text>
   <text x="462" y="228" class="body">OUT ▲  text (tokens) · language (en-US/fr-FR) · play (WAV) · end</text>
-  <text x="462" y="250" class="dim" font-size="11">Server-side [phone]/[email] redaction · 16s in-character silence nudges · 3s glitch guard</text>
+  <text x="462" y="250" class="dim" font-size="11">audio_clock sync · [phone]/[email] redaction · 16s silence nudges · 3s glitch guard</text>
 
   <!-- 4 Extensions -->
   <rect x="444" y="286" width="150" height="170" rx="8" class="panel" />
