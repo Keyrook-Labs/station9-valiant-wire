@@ -45,7 +45,7 @@ describe('voice link waterfall telemetry', () => {
       onClose: () => undefined,
       initialPreflight: {
         service: 'station9-valiant-wire',
-        version: '2.2.0',
+        version: '2.6.0',
         status: 'demo',
         live_ready: false,
         checks: {

@@ -165,7 +165,7 @@ def test_health_and_cors(client):
     assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert response.json() == dict(status="ok", twilioConfigured=False, voiceSdkConfigured=False,
                                    outboundEnabled=False, phoneNumber=None, llmProvider="mock",
-                                   activeCalls=0, version="2.2.0", liveView=True)
+                                   activeCalls=0, version="2.6.0", liveView=True)
     assert client.get("/api/health", headers={"Origin": BASE}).headers["Access-Control-Allow-Origin"] == BASE
     assert "Access-Control-Allow-Origin" not in client.get(
         "/api/health", headers={"Origin": "https://elsewhere.example"}).headers
@@ -194,6 +194,7 @@ def test_twiml_structure(client):
     assert relay.attrib["dtmfDetection"] == relay.attrib["interruptible"] == "true"
     assert relay.attrib["partialPrompts"] == "true"
     assert relay.attrib["partialPromptOnHangup"] == "false"
+    assert relay.attrib["events"] == "speaker-events"
     assert relay.attrib["welcomeGreeting"] == ""
     assert relay.attrib["voice"] == "en-US-Neural2-F"
     assert {element.attrib["code"] for element in relay.findall("Language")} == {"en-US", "fr-FR"}
@@ -1372,7 +1373,7 @@ def test_audit_schema_for_a_solved_case(client):
     assert report["integrity"]["algorithm"] == "SHA-256"
     assert len(report["integrity"]["canonicalSha256"]) == 64
     assert report["schema"] == "station9.audit/v1"
-    assert report["service"] == {"title": story.TITLE, "version": "2.2.0"}
+    assert report["service"] == {"title": story.TITLE, "version": "2.6.0"}
     assert report["case"] == {
         "ref": report["case"]["ref"], "solved": True, "active": False, "calls": 1, "activeExtension": "3",
         "language": "en-US", "trust": 50, "suspicion": 70, "interruptions": 2}

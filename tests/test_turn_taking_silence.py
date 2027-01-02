@@ -178,3 +178,36 @@ def test_short_silence_timer_speaks_french_and_is_cancelled_on_hangup(client, mo
         assert state["state"]["currentLanguage"] == "fr-FR"
         assert state["transcripts"][-1]["language"] == "fr-FR"
     assert client.portal.call(silence_tasks) == []
+
+
+def test_live_speaker_events_pause_silence_and_sync_audio_clock(tmp_path, monkeypatch):
+    from server.twilio_security import compute_twilio_signature
+
+    secret = "test-twilio-auth-token-speaker-events"
+    monkeypatch.setenv("SWITCHBOARD_DB_PATH", str(tmp_path / "station9-live.sqlite"))
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", secret)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://switchboard.example")
+    monkeypatch.setenv("SWITCHBOARD_SILENCE_REPROMPT_SEC", "0.15")
+    monkeypatch.setattr(relay, "CUE_SECONDS", {})
+    monkeypatch.setattr(relay, "SPEECH_RATE", 100_000)
+
+    sig = compute_twilio_signature(secret, "wss://switchboard.example/ws/relay", {})
+    with TestClient(api.create_app()) as live_client:
+        with live_client.websocket_connect("/ws/relay", headers={"X-Twilio-Signature": sig}) as socket:
+            socket.send_json({"type": "setup", "callSid": "CA" + "c9" * 16, "from": "+14155550177"})
+            receive_turn(socket)
+            # While Twilio reports agentSpeaking/clientSpeaking="on", silence check-in must pause.
+            socket.send_json({"type": "info", "name": "agentSpeaking", "value": "on"})
+            socket.send_json({"type": "info", "name": "clientSpeaking", "value": "on"})
+            import time
+            time.sleep(0.22)
+            socket.send_json({"type": "info", "name": "agentSpeaking", "value": "off"})
+            time.sleep(0.22)
+            # Once both speakers are off, the silence window resumes cleanly and fires on schedule.
+            started = monotonic()
+            socket.send_json({"type": "info", "name": "clientSpeaking", "value": "off"})
+            line = receive_turn(socket)
+            assert monotonic() - started >= 0.13
+            assert "Station Nine—still on the line?" in line
+

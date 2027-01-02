@@ -6,13 +6,13 @@ You call Station 9, a North Sea radio switchboard, in November 1987. MV Valiant 
 
 [![Track 2](https://img.shields.io/badge/Twilio%20Voice%20AI%20Hackathon-Track%202%3A%20Voice--First%20NPC-E59A32?style=flat-square)](https://twilio.devpost.com/)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay%20%2B%20Voice%20SDK-D94848?style=flat-square)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-329%20Passing-4EA876?style=flat-square)](#running-tests)
-[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.5.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
+[![Tests](https://img.shields.io/badge/Tests-330%20Passing-4EA876?style=flat-square)](#running-tests)
+[![Version](https://img.shields.io/badge/Station%209%3A%20Valiant%20Wire-v2.6.0-8C5A2B?style=flat-square)](#station-9-valiant-wire)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=flat-square)](LICENSE)
 
 **Repository:** [github.com/Keyrook-Labs/station9-valiant-wire](https://github.com/Keyrook-Labs/station9-valiant-wire)
 
-![Station 9 v2.5.0 Protocol Inspector verifying canonical SHA-256 case audit export client-side via WebCrypto (SHA-256 … ✓) alongside offline Verify Seal and live Twilio Preflight at 1280×800](docs/screenshot-audit-seal-v24.png)
+![Station 9 v2.6.0 Protocol Inspector verifying canonical SHA-256 case audit export client-side via WebCrypto (SHA-256 … ✓) alongside offline Verify Seal and live Twilio Preflight at 1280×800](docs/screenshot-audit-seal-v24.png)
 
 | Standby: the switchboard before the first call | Solved: the `?demo=1` guided replay, with lock proof D1 picked |
 | --- | --- |
@@ -50,6 +50,10 @@ Most phone NPCs are a single chatbot pretending to answer a phone. **Station 9: 
 ### Watch a live phone call
 
 Open the console and press **Watch call** beside the number (or **Protocol Inspector → Watch Twilio calls → Watch**). No key is needed. The feed carries real phone calls only, never browser simulator or Voice SDK ones, read-only and masked: an opaque `live-…` id stands in for the caller, and CallSids and numbers are redacted. The first call to attach is pinned (**Pinned to Call 3F9A**), so another visitor's Guided Replay or call cannot take over your screen. **Switch** moves between live calls, **Unpin** returns to your own case, and **Copy link** gives a `?session=…` link to the pinned call. Set `PUBLIC_LIVE_VIEW=false` to turn keyless viewing off.
+
+### What's new in v2.6
+
+- **Twilio ConversationRelay `events="speaker-events"` Live Playback Synchronization.** `/twiml/voice` now subscribes to Twilio speaker events (`agentSpeaking` / `clientSpeaking`) alongside `partialPrompts="true"` and `partialPromptOnHangup="false"`. On live signed Twilio calls (`/ws/relay`), silence check-ins pause while either speaker is active and `agentSpeaking="off"` resynchronizes `audio_clock` to real playback completion instead of relying solely on character-rate estimation (`330/330` tests PASS: `170` pytest + `160` Vitest).
 
 ### What's new in v2.3
 

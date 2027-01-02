@@ -294,6 +294,7 @@ class RelaySession:
         self.partial_on_wire = False
         self.last_caller_activity = monotonic()
         self.consecutive_silence_reprompts = 0
+        self.active_speakers: set[str] = set()
         self.silence_changed = asyncio.Event()
         self.silence_task: asyncio.Task | None = None
         try:
@@ -466,7 +467,7 @@ class RelaySession:
     async def watch_silence(self) -> None:
         while True:
             self.silence_changed.clear()
-            if self.generating() or self.consecutive_silence_reprompts >= MAX_SILENCE_REPROMPTS:
+            if self.generating() or self.active_speakers or self.consecutive_silence_reprompts >= MAX_SILENCE_REPROMPTS:
                 await self.silence_changed.wait()
                 continue
             # TTS is queued ahead of playback. Give the caller the full interval after it ends.
@@ -755,6 +756,21 @@ class RelaySession:
                         line = "Station Nine, Maren here—sea static broke you up on the trunk. Repeat that, or press 1, 2, or 3 to patch an extension."
                     self.start_generation(self.speak(story.Reply(line, scripted=True), via="error_recovery"))
                     self.broadcast()
+            elif (self.socket.scope["path"] != "/ws/sim"
+                  and frame.get("name") in ("agentSpeaking", "clientSpeaking")
+                  and frame.get("value") in ("on", "off")):
+                speaker, value = frame["name"], frame["value"]
+                if value == "on":
+                    self.active_speakers.add(speaker)
+                else:
+                    self.active_speakers.discard(speaker)
+                    now = monotonic()
+                    if speaker == "agentSpeaking":
+                        self.audio_clock = now
+                    else:
+                        self.last_caller_activity = now
+                self.silence_changed.set()
+                self.log_frame("inbound", {"type": "info", "name": speaker, "value": value})
             elif frame.get("event") == "silence_timeout":
                 if self.socket.scope["path"] == "/ws/sim":
                     self.idle_reprompt()
